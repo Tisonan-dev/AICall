@@ -212,8 +212,12 @@
             overflow-y: auto;
             height: 100%;
             width: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
         }
         .chat-container {
+            width: 100%;
             max-width: 860px;
             margin: 0 auto;
             display: flex;
@@ -340,7 +344,9 @@
             z-index: 20;
             left: 0;
             right: 0;
+            top: auto;
             bottom: 0;
+            transform: none;
             width: auto;
             padding: 10px 24px 18px;
             display: flex;
@@ -1522,7 +1528,15 @@ function escapeHtml(str) {
         } catch(e) {}
     }
 
+    function removeWelcome() {
+        document.body.classList.remove('initial-state');
+        const welcome = document.getElementById('welcomeCard');
+        if (welcome) welcome.remove();
+    }
+
     function addMessage(role, content, photos = [], files = []) {
+        if (role === 'user') removeWelcome();
+
         const messageDiv = document.createElement('div');
         messageDiv.className = `message ${role === 'user' ? 'user-message' : 'ai-message'}`;
         const bubble = document.createElement('div');
@@ -1650,11 +1664,6 @@ function escapeHtml(str) {
         welcomeDiv.id = 'welcomeCard';
         welcomeDiv.className = 'welcome-screen';
         chatContainer.appendChild(welcomeDiv);
-    }
-    function removeWelcome() {
-        document.body.classList.remove('initial-state');
-        const welcome = document.getElementById('welcomeCard');
-        if (welcome) welcome.remove();
     }
 
     function attachContinueButton(messageDiv, promptText, partialRaw, modelHint) {
@@ -1990,7 +1999,6 @@ function escapeHtml(str) {
         processVoiceTTSQueue();
     }
 
-    // ===== VAD для перебивания во время речи ИИ =====
     async function startVadForInterrupt() {
         if (voiceMode.vadStream) return;
         if (!navigator.mediaDevices?.getUserMedia) return;
@@ -2142,8 +2150,6 @@ function escapeHtml(str) {
             const text = voiceMode.ttsQueue.shift();
             if (!text || gen !== voiceMode.ttsGeneration) continue;
 
-            // ВАЖНО: отключаем SpeechRecognition, чтобы не было конфликта за микрофон,
-            // но ВКЛЮЧАЕМ VAD для перебивания
             stopVoiceListening();
             await startVadForInterrupt();
 
@@ -2343,7 +2349,6 @@ function escapeHtml(str) {
 
     micBtn.addEventListener('click', async () => {
         unlockMobileAudio();
-        // Если ИИ говорит/думает — перебиваем
         if (voiceMode.isSpeaking || voiceMode.isProcessing || voiceMode.ttsWorkerRunning) {
             interruptVoiceAssistant();
             return;
@@ -2370,6 +2375,7 @@ function escapeHtml(str) {
     function finalizeVoiceInput(rawText) {
         const text = cleanTextForTTS(rawText);
         if (!text) return;
+        removeWelcome();
         stopVoiceListening();
         addMessage('user', text);
         chatHistory.push({ role: 'user', content: text });
