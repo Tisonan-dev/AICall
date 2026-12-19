@@ -489,7 +489,8 @@
             border-color: #5a5a5a;
             color: #fff;
         }
-        .mic-btn.voice-active {
+        .mic-btn.voice-active,
+        .mic-btn.search-active {
             background: rgba(155,131,255,.25);
             border-color: var(--accent);
             color: #fff;
@@ -940,6 +941,12 @@
                 <input type="file" id="fileInput" multiple style="display:none;">
                 <textarea id="messageInput" placeholder="Введите запрос..." rows="1"></textarea>
                 <div class="controls-container">
+                    <button id="webSearchBtn" class="mic-btn" type="button" title="Поиск в интернете (Web Search)">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="11" cy="11" r="7"></circle>
+                            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                        </svg>
+                    </button>
                     <div class="model-picker model-picker-in-input" id="modelPicker">
                         <button class="model-picker-trigger" id="modelPickerTrigger" type="button" aria-haspopup="true" aria-expanded="false" title="Выбрать модель">
                             <span id="currentModelName">Gemini 3.8 Flash</span>
@@ -980,9 +987,10 @@
 <script>
 if (window.puter) window.puter.quiet = true;
 
-const SERVER_URL = 'http://de-bots4.h1cloud.net:25072';
 const DEFAULT_MODEL = 'google/gemini-3.8-flash';
+const WEB_SEARCH_MODEL = 'openai/gpt-5.2-chat';
 const MODEL_STORAGE_KEY = 'ai_selected_model';
+const WEB_SEARCH_STORAGE_KEY = 'ai_web_search_enabled';
 
 const AVAILABLE_MODELS = [
     { id: 'openai/gpt-6.3-astra', label: 'GPT-6.3 Astra' },
@@ -998,6 +1006,27 @@ const AVAILABLE_MODELS = [
 
 let selectedModel = localStorage.getItem(MODEL_STORAGE_KEY) || DEFAULT_MODEL;
 if (!AVAILABLE_MODELS.some(m => m.id === selectedModel)) selectedModel = DEFAULT_MODEL;
+
+let webSearchEnabled = localStorage.getItem(WEB_SEARCH_STORAGE_KEY) === 'true';
+
+function initWebSearchButton() {
+    const btn = document.getElementById('webSearchBtn');
+    if (!btn) return;
+    const update = () => {
+        btn.classList.toggle('search-active', webSearchEnabled);
+        btn.setAttribute('aria-pressed', String(webSearchEnabled));
+        btn.title = webSearchEnabled
+            ? 'Поиск в интернете: включён (нажмите, чтобы выключить)'
+            : 'Поиск в интернете: выключен (нажмите, чтобы включить)';
+    };
+    btn.addEventListener('click', () => {
+        webSearchEnabled = !webSearchEnabled;
+        localStorage.setItem(WEB_SEARCH_STORAGE_KEY, String(webSearchEnabled));
+        update();
+    });
+    update();
+}
+initWebSearchButton();
 
 function initModelDropdown() {
     const picker = document.getElementById('modelPicker');
@@ -1794,18 +1823,59 @@ function escapeHtml(str) {
         }
     }
 
+    function extractDelta(part) {
+        if (!part) return '';
+        if (typeof part === 'string') return part;
+        if (typeof part.text === 'string') return part.text;
+        if (typeof part.delta?.text === 'string') return part.delta.text;
+        if (typeof part.delta?.content === 'string') return part.delta.content;
+        if (typeof part?.choices?.[0]?.delta?.content === 'string') return part.choices[0].delta.content;
+        if (typeof part?.message?.content === 'string') return part.message.content;
+        if (typeof part?.content === 'string') return part.content;
+        return '';
+    }
+
     async function streamPuterCompletion(messages, onDelta, options = {}) {
         if (!window.puter?.ai?.chat) {
             throw new Error('Puter.js не загрузился. Проверьте подключение к интернету и обновите страницу.');
         }
-        const chatOptions = {
-            model: selectedModel,
-            temperature: 0.7,
-            max_tokens: 4096,
-            stream: true
+
+        const useWebSearch = !!options.useWebSearch;
+        let modelToUse = options.model || selectedModel;
+        let tools = undefined;
+
+        if (useWebSearch) {
+            if (!modelToUse.startsWith('openai/')) {
+                modelToUse = WEB_SEARCH_MODEL;
+            }
+            tools = [{ type: 'web_search' }];
+        }
+
+        const buildOptions = (mdl) => {
+            const o = {
+                model: mdl,
+                temperature: 0.7,
+                max_tokens: 4096,
+                stream: true
+            };
+            if (tools) o.tools = tools;
+            if (options.signal) o.signal = options.signal;
+            return o;
         };
-        if (options.signal) chatOptions.signal = options.signal;
-        const stream = await puter.ai.chat(messages, chatOptions);
+
+        let stream;
+        try {
+            stream = await puter.ai.chat(messages, buildOptions(modelToUse));
+        } catch (err) {
+            if (useWebSearch && modelToUse !== WEB_SEARCH_MODEL) {
+                console.warn('Web search failed with model', modelToUse, '— fallback to', WEB_SEARCH_MODEL, err);
+                modelToUse = WEB_SEARCH_MODEL;
+                stream = await puter.ai.chat(messages, buildOptions(modelToUse));
+            } else {
+                throw err;
+            }
+        }
+
         let result = '';
         if (stream && stream[Symbol.asyncIterator]) {
             for await (const part of stream) {
@@ -1814,11 +1884,7 @@ function escapeHtml(str) {
                     const msg = typeof errObj === 'string' ? errObj : (errObj.message || JSON.stringify(errObj));
                     throw new Error(String(msg || 'Ошибка потока Gemini'));
                 }
-                let delta = '';
-                if (typeof part === 'string') delta = part;
-                else if (typeof part?.text === 'string') delta = part.text;
-                else if (typeof part?.delta?.text === 'string') delta = part.delta.text;
-                else if (typeof part?.choices?.[0]?.delta?.content === 'string') delta = part.choices[0].delta.content;
+                const delta = extractDelta(part);
                 if (delta) {
                     result += delta;
                     onDelta?.(delta, result);
@@ -1834,6 +1900,27 @@ function escapeHtml(str) {
         return String(result || '');
     }
 
+    function shouldUseWebSearch(rawText) {
+        const text = (rawText || '').trim();
+        if (!text) return { use: false, query: text, explicit: false };
+
+        if (webSearchEnabled) {
+            return { use: true, query: text, explicit: true };
+        }
+
+        const cmdMatch = text.match(/^\s*(?:\$search|\/search|!search|search:)\s+([\s\S]+)/i);
+        if (cmdMatch && cmdMatch[1].trim()) {
+            return { use: true, query: cmdMatch[1].trim(), explicit: true };
+        }
+
+        const searchIntent = /(найди в интернете|поищи в интернете|погугли|загугли|поиск в интернете|последние новости|свежие новости|что нового в|что сейчас с|курс .* сегодня|погода .* сегодня|weather in|latest news|web search)/i;
+        if (searchIntent.test(text)) {
+            return { use: true, query: text, explicit: false };
+        }
+
+        return { use: false, query: text, explicit: false };
+    }
+
     async function streamAIResponse(userText, bubble, messageDiv, onDeltaForVoice) {
         const filesBase64 = selectedFiles.map(f => ({ name: f.name, base64: f.base64 }));
         const photoBase64 = selectedPhotos.length > 0 ? selectedPhotos[0].base64 : null;
@@ -1846,16 +1933,29 @@ function escapeHtml(str) {
         updatePreview();
         scrollToBottom(true);
 
+        const searchPlan = shouldUseWebSearch(userText);
+        const useWebSearch = searchPlan.use;
+        const effectiveUserText = searchPlan.query || userText;
+
         let systemPrompt = voiceMode.isActive
             ? 'Ты голосовой собеседник. Отвечай на русском языке естественно и дружелюбно, как в живом разговоре. Не используй Markdown, таблицы и сложную разметку, потому что ответ будет озвучен. Не повторяй вопрос. Обычно отвечай кратко.'
             : 'Ты полезный русскоязычный ИИ-помощник. Отвечай точно, понятно и по делу. Используй Markdown, когда это улучшает читаемость. Если информации недостаточно, уточняй.';
 
-        let messages = [{ role: 'system', content: systemPrompt }, ...history, { role: 'user', content: userText || 'Проанализируй прикреплённые материалы.' }];
+        if (useWebSearch && !voiceMode.isActive) {
+            systemPrompt += ' При необходимости используй веб-поиск (web_search) для получения актуальной информации и указывай источники, если они есть.';
+        }
+
+        let messages = [{ role: 'system', content: systemPrompt }, ...history, { role: 'user', content: effectiveUserText || 'Проанализируй прикреплённые материалы.' }];
 
         if (photoBase64 || filesBase64.length) {
             let attachmentNote = '\n\nПрикреплённые файлы пользователя: ' + filesBase64.map(f => f.name).join(', ');
             if (photoBase64) attachmentNote += '\nПрикреплено изображение. Если содержимое изображения недоступно, честно сообщи об этом.';
             messages[messages.length - 1].content += attachmentNote;
+        }
+
+        if (useWebSearch) {
+            bubble.innerHTML = '<span class="thinking-text">🌐 Ищу в интернете...</span>';
+            scrollToBottom();
         }
 
         let fullText = '';
@@ -1872,7 +1972,7 @@ function escapeHtml(str) {
                 bubble.innerHTML = renderMarkdown(stripAnswerTags(accumulated));
                 scrollToBottom();
                 if (onDeltaForVoice) onDeltaForVoice(accumulated);
-            }, { signal });
+            }, { signal, useWebSearch });
         } catch (error) {
             if (error?.name === 'AbortError') {
                 messageDiv.classList.remove('streaming');
@@ -1886,12 +1986,11 @@ function escapeHtml(str) {
         }
 
         fullText = String(fullText || '');
-        if (!fullText.trim()) throw new Error('Gemini вернула пустой ответ.');
+        if (!fullText.trim()) throw new Error('Модель вернула пустой ответ.');
         if (imageGenStarted) return { fullText, imageGenStarted: true };
         return { fullText, imageGenStarted: false };
     }
 
-    // ===== ГОЛОСОВОЙ РЕЖИМ: 3 СЕК ТИШИНЫ + ПЕРЕБИВАНИЕ ЧЕРЕЗ VAD =====
     const VOICE_SILENCE_MS = 3000;
     const VAD_THRESHOLD = 0.045;
     const VAD_REQUIRED_FRAMES = 4;
@@ -2420,12 +2519,12 @@ function escapeHtml(str) {
     }
 
     async function sendMessage(voiceText = null) {
-        const userText = (voiceText !== null ? voiceText : messageInput.value).trim();
-        if (!userText && selectedPhotos.length === 0 && selectedFiles.length === 0) return;
+        const rawText = (voiceText !== null ? voiceText : messageInput.value).trim();
+        if (!rawText && selectedPhotos.length === 0 && selectedFiles.length === 0) return;
         if (isGenerating) return;
 
         if (voiceMode.isActive && voiceText !== null) {
-            finalizeVoiceInput(userText);
+            finalizeVoiceInput(rawText);
             return;
         }
 
@@ -2433,9 +2532,9 @@ function escapeHtml(str) {
 
         const photosToDisplay = [...selectedPhotos];
         const filesToDisplay = [...selectedFiles];
-        const finalText = userText;
+        const finalText = rawText;
 
-        addMessage('user', userText, photosToDisplay, filesToDisplay);
+        addMessage('user', finalText, photosToDisplay, filesToDisplay);
 
         messageInput.value = '';
         messageInput.style.height = 'auto';
