@@ -483,21 +483,10 @@
             border-color: #5a5a5a;
             color: #fff;
         }
-        .mic-btn.recording {
-            background: rgba(255,71,87,.15);
-            border-color: #ff5368;
-            color: #ff5368;
-            animation: rec-pulse 1.5s infinite;
-        }
         .mic-btn.voice-active {
-            background: rgba(155,131,255,.2);
+            background: rgba(155,131,255,.25);
             border-color: var(--accent);
             color: #fff;
-        }
-        @keyframes rec-pulse {
-            0% { box-shadow: 0 0 0 0 rgba(255,71,87,.7); }
-            70% { box-shadow: 0 0 0 12px rgba(255,71,87,0); }
-            100% { box-shadow: 0 0 0 0 rgba(255,71,87,0); }
         }
         .send-btn {
             background: #f0f0f0;
@@ -656,13 +645,14 @@
             background: rgba(25,25,30,.95);
             border: 1px solid #3a3a3a;
             border-radius: 999px;
-            padding: 6px 16px;
+            padding: 8px 16px;
             font-size: 12px;
             color: #ddd;
             display: none;
             align-items: center;
             gap: 8px;
-            pointer-events: none;
+            cursor: pointer;
+            user-select: none;
         }
         .voice-status-bar.visible { display: flex; }
         .voice-dot {
@@ -912,7 +902,7 @@
             .auth-widget { top: 10px; right: 10px; }
             .auth-login-btn { height: 34px; padding: 0 12px; font-size: 13px; }
             .auth-avatar-btn { width: 34px; height: 34px; }
-            .voice-status-bar { top: 52px; font-size: 11px; padding: 5px 12px; }
+            .voice-status-bar { top: 52px; font-size: 11px; padding: 6px 12px; max-width: 92vw; text-align: center; }
         }
 
         @media (max-width: 420px) {
@@ -994,7 +984,7 @@
                             <button type="button" class="model-picker-option" data-model="mistralai/mistral-5-flash" role="menuitemradio">Mistral 5 Flash</button>
                         </div>
                     </div>
-                    <button id="micBtn" class="mic-btn" title="Голосовой режим (диалог)">
+                    <button id="micBtn" class="mic-btn" title="Голосовой режим">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
                             <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
                             <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
@@ -1454,16 +1444,9 @@ function escapeHtml(str) {
         ttsQueue: [],
         ttsWorkerRunning: false,
         ttsGeneration: 0,
-        currentAudio: null,
         generationId: 0,
         generationController: null,
-        audioCtx: null,
-        analyser: null,
-        vadRafId: null,
-        vadCooldownUntil: 0,
     };
-    let vadStream = null;
-    let vadLoudFrames = 0;
 
     function updateControls() {
         const hasText = messageInput.value.trim().length > 0;
@@ -1797,38 +1780,6 @@ function escapeHtml(str) {
         return { prompt, size, quality };
     }
 
-    function parseSearchCommand(rawText) {
-        if (typeof rawText !== 'string') return null;
-        const match = rawText.match(/\$search\s+([^\n<]+)/i);
-        if (!match) return null;
-        let query = match[1].trim().replace(/^["']|["']$/g, '');
-        query = query.replace(/[?.!]+$/, '').trim();
-        return query ? { query } : null;
-    }
-
-    async function runWebSearch(query) {
-        const response = await fetch(`${SERVER_URL}/api/search`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ query, count: 3 })
-        });
-        if (!response.ok) {
-            let msg = `HTTP ${response.status}`;
-            let retry = false;
-            try {
-                const d = await response.json();
-                if (d.error) msg = d.error;
-                if (d.retry) retry = true;
-            } catch (e) {}
-            const err = new Error(msg);
-            err.retryable = retry;
-            err.status = response.status;
-            throw err;
-        }
-        const data = await response.json();
-        return data.results || [];
-    }
-
     async function generateImageOnSite(prompt, size, quality) {
         const payload = { prompt };
         if (size) payload.size = size;
@@ -1930,7 +1881,6 @@ function escapeHtml(str) {
 
         let fullText = '';
         let imageGenStarted = false;
-        let searchStarted = false;
 
         try {
             const signal = (onDeltaForVoice && voiceMode.generationController) ? voiceMode.generationController.signal : undefined;
@@ -1962,34 +1912,23 @@ function escapeHtml(str) {
         return { fullText, imageGenStarted: false, searchStarted: false, preFetched: false };
     }
 
-    const VOICE_SILENCE_MS = 1400;
-    const VAD_THRESHOLD = 0.055;
-    const VAD_REQUIRED_FRAMES = 5;
-    const VAD_COOLDOWN_MS = 700;
+    // ===== ГОЛОСОВОЙ РЕЖИМ: 3 СЕК ТИШИНЫ -> АВТООТПРАВКА, TTS СИСТЕМНЫМ ГОЛОСОМ =====
+    const VOICE_SILENCE_MS = 3000;
 
     let mobileAudioUnlocked = false;
     function unlockMobileAudio() {
         if (mobileAudioUnlocked) return;
         mobileAudioUnlocked = true;
-
         try {
             const AC = window.AudioContext || window.webkitAudioContext;
-            if (AC) {
-                if (!voiceMode.audioCtx) voiceMode.audioCtx = new AC();
-                if (voiceMode.audioCtx.state === 'suspended') voiceMode.audioCtx.resume().catch(() => {});
+            if (AC && !window.__audioUnlocked) {
+                const ctx = new AC();
+                ctx.resume().then(() => ctx.close()).catch(() => {});
+                window.__audioUnlocked = true;
             }
         } catch (e) {}
-
-        try {
-            const silentWav = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQQAAAAAAA==';
-            const a = new Audio(silentWav);
-            a.volume = 0.01;
-            a.play().catch(() => {});
-        } catch (e) {}
-
         if (window.speechSynthesis) {
             try {
-                window.speechSynthesis.cancel();
                 const u = new SpeechSynthesisUtterance(' ');
                 u.volume = 0;
                 u.lang = 'ru-RU';
@@ -2008,166 +1947,6 @@ function escapeHtml(str) {
         voiceStatusBar.classList.toggle('visible', visible);
     }
 
-    function initSpeechRecognition() {
-        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (!SR) return false;
-        const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
-        const rec = new SR();
-        rec.lang = 'ru-RU';
-        rec.continuous = !isMobile;
-        rec.interimResults = true;
-        rec.maxAlternatives = 1;
-
-        rec.onstart = () => {
-            voiceMode.isListening = true;
-            if (!voiceMode.isSpeaking && !voiceMode.isProcessing) setVoiceStatus('Слушаю…');
-        };
-
-        rec.onresult = (event) => {
-            let finalText = '';
-            let interimText = '';
-            for (let i = event.resultIndex; i < event.results.length; i++) {
-                const result = event.results[i];
-                const transcriptText = result[0]?.transcript || '';
-                if (result.isFinal) finalText += transcriptText + ' ';
-                else interimText += transcriptText;
-            }
-            if (finalText.trim() || interimText.trim()) {
-                if (voiceMode.isSpeaking || voiceMode.ttsWorkerRunning || voiceMode.isProcessing) {
-                    interruptVoiceAssistant();
-                }
-                if (finalText.trim()) voiceMode.pendingSpeech += finalText;
-                voiceMode.interimSpeech = interimText;
-                const combined = (voiceMode.pendingSpeech + ' ' + voiceMode.interimSpeech).trim();
-                if (combined) {
-                    messageInput.value = combined;
-                    updateControls();
-                }
-                scheduleVoiceSilenceSubmit();
-            }
-        };
-
-        rec.onerror = (event) => {
-            voiceMode.isListening = false;
-            if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-                showToast('Разрешите доступ к микрофону в браузере.');
-                stopVoiceMode();
-            }
-        };
-
-        rec.onend = () => {
-            voiceMode.isListening = false;
-            if (voiceMode.isActive && !voiceMode.isProcessing && !voiceMode.isSpeaking) {
-                clearTimeout(voiceMode.restartTimer);
-                voiceMode.restartTimer = setTimeout(() => startVoiceListening(), 250);
-            }
-        };
-
-        voiceMode.recognition = rec;
-        return true;
-    }
-
-    function startVoiceListening() {
-        if (!voiceMode.isActive) return;
-        if (voiceMode.isSpeaking || voiceMode.isProcessing) return;
-        if (!voiceMode.recognition && !initSpeechRecognition()) {
-            showToast('Браузер не поддерживает распознавание речи. Используйте Chrome или Safari.');
-            stopVoiceMode();
-            return;
-        }
-        if (voiceMode.isListening) return;
-        stopVadForInterrupt();
-        clearTimeout(voiceMode.restartTimer);
-        voiceMode.restartTimer = setTimeout(() => {
-            if (!voiceMode.isActive || voiceMode.isListening || voiceMode.isProcessing || voiceMode.isSpeaking) return;
-            try {
-                voiceMode.recognition.start();
-            } catch (e) {
-                setTimeout(() => {
-                    if (voiceMode.isActive && !voiceMode.isListening && !voiceMode.isProcessing && !voiceMode.isSpeaking) {
-                        try { voiceMode.recognition.start(); } catch (e2) {}
-                    }
-                }, 350);
-            }
-        }, 120);
-    }
-
-    function stopVoiceListening() {
-        clearTimeout(voiceMode.silenceTimer);
-        try { if (voiceMode.recognition) voiceMode.recognition.stop(); } catch (e) {}
-        voiceMode.isListening = false;
-    }
-
-    async function startVadForInterrupt() {
-        if (vadStream) return;
-        if (!navigator.mediaDevices?.getUserMedia) return;
-        try {
-            vadStream = await navigator.mediaDevices.getUserMedia({
-                audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-            });
-            if (!voiceMode.audioCtx) {
-                const AC = window.AudioContext || window.webkitAudioContext;
-                voiceMode.audioCtx = new AC();
-            }
-            if (voiceMode.audioCtx.state === 'suspended') await voiceMode.audioCtx.resume().catch(() => {});
-            const source = voiceMode.audioCtx.createMediaStreamSource(vadStream);
-            const analyser = voiceMode.audioCtx.createAnalyser();
-            analyser.fftSize = 512;
-            analyser.smoothingTimeConstant = 0.6;
-            source.connect(analyser);
-            voiceMode.analyser = analyser;
-            vadLoudFrames = 0;
-            startVadLoop();
-        } catch (e) {
-            console.warn('VAD start error:', e);
-        }
-    }
-
-    function stopVadForInterrupt() {
-        if (voiceMode.vadRafId) {
-            cancelAnimationFrame(voiceMode.vadRafId);
-            voiceMode.vadRafId = null;
-        }
-        if (vadStream) {
-            vadStream.getTracks().forEach(t => t.stop());
-            vadStream = null;
-        }
-        voiceMode.analyser = null;
-        vadLoudFrames = 0;
-    }
-
-    function startVadLoop() {
-        if (!voiceMode.analyser) return;
-        const data = new Uint8Array(voiceMode.analyser.fftSize);
-        const loop = () => {
-            if (!voiceMode.analyser) return;
-            voiceMode.vadRafId = requestAnimationFrame(loop);
-            voiceMode.analyser.getByteTimeDomainData(data);
-            let sumSq = 0;
-            for (let i = 0; i < data.length; i++) {
-                const v = (data[i] - 128) / 128;
-                sumSq += v * v;
-            }
-            const rms = Math.sqrt(sumSq / data.length);
-            if (voiceMode.isSpeaking) {
-                const now = performance.now();
-                if (rms > VAD_THRESHOLD && now > voiceMode.vadCooldownUntil) {
-                    vadLoudFrames++;
-                    if (vadLoudFrames >= VAD_REQUIRED_FRAMES) {
-                        vadLoudFrames = 0;
-                        voiceMode.vadCooldownUntil = now + VAD_COOLDOWN_MS;
-                        interruptVoiceAssistant();
-                    }
-                } else {
-                    vadLoudFrames = Math.max(0, vadLoudFrames - 1);
-                }
-            } else {
-                vadLoudFrames = 0;
-            }
-        };
-        loop();
-    }
-
     let cachedVoices = [];
     function loadVoices() {
         if (!window.speechSynthesis) return;
@@ -2178,22 +1957,24 @@ function escapeHtml(str) {
         window.speechSynthesis.onvoiceschanged = loadVoices;
     }
 
-    function pickBestSystemVoice() {
+    function scoreVoice(v) {
+        let s = 0;
+        if (/Google/i.test(v.name)) s += 100;
+        if (/Natural/i.test(v.name)) s += 120;
+        if (/Neural/i.test(v.name)) s += 120;
+        if (/Siri/i.test(v.name)) s += 100;
+        if (/Enhanced/i.test(v.name) || /Premium/i.test(v.name)) s += 110;
+        if (/Yandex/i.test(v.name)) s += 90;
+        if (/Microsoft/i.test(v.name)) s += 80;
+        if (v.localService) s += 10;
+        return s;
+    }
+
+    function pickBestRussianVoice() {
         if (!cachedVoices.length) loadVoices();
         const ru = cachedVoices.filter(v => v.lang && v.lang.toLowerCase().startsWith('ru'));
-        const list = ru.length ? ru : cachedVoices;
-        const score = (v) => {
-            let s = 0;
-            if (/Google/i.test(v.name)) s += 12;
-            if (/Microsoft/i.test(v.name)) s += 10;
-            if (/Natural/i.test(v.name)) s += 14;
-            if (/Neural/i.test(v.name)) s += 14;
-            if (/Siri/i.test(v.name)) s += 12;
-            if (/Yandex/i.test(v.name)) s += 10;
-            if (v.localService) s += 1;
-            return s;
-        };
-        return list.sort((a, b) => score(b) - score(a))[0] || null;
+        if (!ru.length) return null;
+        return ru.slice().sort((a, b) => scoreVoice(b) - scoreVoice(a))[0];
     }
 
     function cleanTextForTTS(text) {
@@ -2225,114 +2006,122 @@ function escapeHtml(str) {
     function enqueueVoiceTTS(text) {
         const clean = cleanTextForTTS(text);
         if (!clean) return;
-        voiceMode.ttsQueue.push(clean);
+        // Разбиваем длинные предложения на куски ~180 символов, чтобы Android не обрезал
+        let parts = [clean];
+        if (clean.length > 180) {
+            parts = [];
+            let s = clean;
+            while (s.length > 180) {
+                let cut = s.lastIndexOf(' ', 180);
+                if (cut < 60) cut = 180;
+                parts.push(s.slice(0, cut).trim());
+                s = s.slice(cut).trim();
+            }
+            if (s) parts.push(s);
+        }
+        parts.forEach(p => voiceMode.ttsQueue.push(p));
         processVoiceTTSQueue();
     }
 
-    async function speakWithSystemVoice(text, gen) {
-        if (!window.speechSynthesis) throw new Error('speechSynthesis недоступен');
-        if (!cachedVoices.length) {
-            loadVoices();
-            if (!cachedVoices.length) {
-                await new Promise(r => {
-                    const t = setTimeout(r, 800);
-                    window.speechSynthesis.onvoiceschanged = () => { clearTimeout(t); loadVoices(); r(); };
-                });
+    function speakOneChunkWithSystem(text) {
+        return new Promise((resolve) => {
+            if (!window.speechSynthesis) return resolve(false);
+            const doSpeak = () => {
+                try {
+                    const u = new SpeechSynthesisUtterance(text);
+                    u.lang = 'ru-RU';
+                    const best = pickBestRussianVoice();
+                    if (best) u.voice = best;
+                    u.rate = 1.0;
+                    u.pitch = 1.0;
+                    u.volume = 1.0;
+                    let done = false;
+                    const finish = (ok) => {
+                        if (done) return;
+                        done = true;
+                        clearTimeout(safety);
+                        resolve(ok);
+                    };
+                    u.onend = () => finish(true);
+                    u.onerror = (e) => {
+                        console.warn('speechSynthesis error:', e);
+                        finish(false);
+                    };
+                    const safety = setTimeout(() => finish(true), Math.max(5000, text.length * 120));
+                    window.speechSynthesis.speak(u);
+                } catch (e) {
+                    console.warn('speak error:', e);
+                    resolve(false);
+                }
+            };
+
+            if ((window.speechSynthesis.getVoices() || []).length === 0) {
+                let called = false;
+                const onVoices = () => {
+                    if (called) return;
+                    called = true;
+                    window.speechSynthesis.onvoiceschanged = null;
+                    loadVoices();
+                    doSpeak();
+                };
+                window.speechSynthesis.onvoiceschanged = onVoices;
+                setTimeout(() => { if (!called) { called = true; loadVoices(); doSpeak(); } }, 450);
+            } else {
+                doSpeak();
             }
-        }
-        return new Promise((resolve, reject) => {
-            if (gen !== voiceMode.ttsGeneration || !voiceMode.isActive) return resolve();
-            const u = new SpeechSynthesisUtterance(text);
-            u.lang = 'ru-RU';
-            const best = pickBestSystemVoice();
-            if (best) u.voice = best;
-            u.rate = 1.05;
-            u.pitch = 1.0;
-            u.volume = 1.0;
-            let done = false;
-            const finish = (err) => {
-                if (done) return;
-                done = true;
-                clearTimeout(safety);
-                if (err) reject(err); else resolve();
-            };
-            u.onend = () => finish();
-            u.onerror = (e) => {
-                if (gen !== voiceMode.ttsGeneration) finish();
-                else finish(new Error(e.error || 'speechSynthesis error'));
-            };
-            const safety = setTimeout(() => finish(), Math.max(4000, text.length * 110));
-            try {
-                window.speechSynthesis.cancel();
-                window.speechSynthesis.speak(u);
-            } catch (e) { finish(e); }
         });
     }
 
-    async function speakWithPuterTTS(text, gen) {
-        if (!window.puter?.ai?.txt2speech) throw new Error('Puter TTS недоступен');
-        const audio = await puter.ai.txt2speech(text, {
-            provider: 'gemini',
-            model: 'gemini-3.8-flash-tts',
-            voice: 'Kore',
-            instructions: 'Говори на русском языке естественно, как живой собеседник. Тёплый, спокойный, дружелюбный голос. Естественный темп, чёткая дикция, небольшие паузы между смысловыми фразами.'
-        });
-        if (!voiceMode.isActive || !audio || gen !== voiceMode.ttsGeneration) return;
-        voiceMode.currentAudio = audio;
-        voiceMode.isSpeaking = true;
-        setVoiceStatus('ИИ говорит · можно перебить');
-        await new Promise((resolve, reject) => {
-            let finished = false;
-            const done = () => { if (!finished) { finished = true; resolve(); } };
-            audio.onended = done;
-            audio.onerror = () => { if (!finished) { finished = true; reject(new Error('audio error')); } };
-            try { audio.muted = false; audio.volume = 1.0; } catch (e) {}
-            const p = audio.play();
-            if (p && p.catch) p.catch((err) => {
-                if (!finished) { finished = true; reject(err); }
+    async function speakWithPuterFallback(text, gen) {
+        if (!window.puter?.ai?.txt2speech) return false;
+        try {
+            const audio = await puter.ai.txt2speech(text);
+            if (!voiceMode.isActive || gen !== voiceMode.ttsGeneration) return true;
+            await new Promise((resolve) => {
+                let done = false;
+                const finish = () => { if (!done) { done = true; resolve(); } };
+                audio.onended = finish;
+                audio.onerror = finish;
+                const p = audio.play();
+                if (p && p.catch) p.catch(finish);
+                setTimeout(finish, Math.max(5000, text.length * 110));
             });
-        });
-        voiceMode.currentAudio = null;
+            return true;
+        } catch (e) {
+            console.warn('Puter TTS fallback failed:', e);
+            return false;
+        }
     }
 
     async function processVoiceTTSQueue() {
         if (voiceMode.ttsWorkerRunning || !voiceMode.isActive) return;
         voiceMode.ttsWorkerRunning = true;
         const gen = voiceMode.ttsGeneration;
+
         while (voiceMode.ttsQueue.length && voiceMode.isActive && gen === voiceMode.ttsGeneration) {
             const text = voiceMode.ttsQueue.shift();
-            stopVoiceListening();
-            stopVadForInterrupt();
-            await startVadForInterrupt();
-            voiceMode.isSpeaking = true;
-            setVoiceStatus('ИИ говорит · можно перебить');
+            if (!text || gen !== voiceMode.ttsGeneration) continue;
 
-            let spoken = false;
-            try {
-                await Promise.race([
-                    speakWithPuterTTS(text, gen),
-                    new Promise((_, rej) => setTimeout(() => rej(new Error('TTS timeout')), 7000))
-                ]);
-                spoken = true;
-            } catch (err) {
-                console.warn('Puter TTS failed:', err);
+            stopVoiceListening();
+            voiceMode.isSpeaking = true;
+            setVoiceStatus('ИИ говорит · нажмите 🎙 или сюда, чтобы перебить');
+
+            const hasSystemVoice = !!(window.speechSynthesis && (pickBestRussianVoice() || cachedVoices.length > 0));
+            let ok = false;
+            if (hasSystemVoice) {
+                ok = await speakOneChunkWithSystem(text);
             }
-            if (!spoken && gen === voiceMode.ttsGeneration && voiceMode.isActive) {
-                try {
-                    await speakWithSystemVoice(text, gen);
-                } catch (err2) {
-                    console.warn('System TTS failed:', err2);
-                    setVoiceStatus('Озвучка недоступна');
-                }
+            if (!ok && gen === voiceMode.ttsGeneration && voiceMode.isActive) {
+                await speakWithPuterFallback(text, gen);
             }
             voiceMode.isSpeaking = false;
         }
+
         if (gen !== voiceMode.ttsGeneration) return;
         voiceMode.ttsWorkerRunning = false;
         voiceMode.isSpeaking = false;
-        stopVadForInterrupt();
         if (voiceMode.isActive && !voiceMode.isProcessing) {
-            setVoiceStatus('Слушаю…');
+            setVoiceStatus('Слушаю… (отправлю через 3 сек после паузы)');
             setTimeout(() => startVoiceListening(), 250);
         }
     }
@@ -2340,30 +2129,116 @@ function escapeHtml(str) {
     function interruptVoiceAssistant() {
         voiceMode.ttsGeneration++;
         voiceMode.ttsQueue = [];
-        if (voiceMode.currentAudio) {
-            try {
-                voiceMode.currentAudio.pause();
-                voiceMode.currentAudio.currentTime = 0;
-            } catch (e) {}
-            voiceMode.currentAudio = null;
-        }
+        voiceMode.ttsWorkerRunning = false;
+        voiceMode.isSpeaking = false;
+
         if (window.speechSynthesis) {
             try { window.speechSynthesis.cancel(); } catch (e) {}
         }
-        voiceMode.isSpeaking = false;
-        voiceMode.ttsWorkerRunning = false;
-
         if (voiceMode.generationController) {
             try { voiceMode.generationController.abort(); } catch (e) {}
             voiceMode.generationController = null;
             voiceMode.generationId++;
             voiceMode.isProcessing = false;
         }
-        stopVadForInterrupt();
-        setVoiceStatus('Слушаю…');
+        setVoiceStatus('Слушаю… (отправлю через 3 сек после паузы)');
         if (voiceMode.isActive) {
             setTimeout(() => startVoiceListening(), 150);
         }
+    }
+
+    function initSpeechRecognition() {
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SR) return false;
+        const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+        const rec = new SR();
+        rec.lang = 'ru-RU';
+        rec.continuous = !isMobile;
+        rec.interimResults = true;
+        rec.maxAlternatives = 1;
+
+        rec.onstart = () => {
+            voiceMode.isListening = true;
+            if (!voiceMode.isSpeaking && !voiceMode.isProcessing) {
+                setVoiceStatus('Слушаю… (отправлю через 3 сек после паузы)');
+            }
+        };
+
+        rec.onresult = (event) => {
+            // Игнорируем эхо, пока ИИ думает или говорит
+            if (voiceMode.isSpeaking || voiceMode.isProcessing || voiceMode.ttsWorkerRunning) return;
+
+            let finalText = '';
+            let interimText = '';
+            for (let i = event.resultIndex; i < event.results.length; i++) {
+                const result = event.results[i];
+                const transcriptText = result[0]?.transcript || '';
+                if (result.isFinal) finalText += transcriptText + ' ';
+                else interimText += transcriptText;
+            }
+            if (finalText.trim() || interimText.trim()) {
+                if (finalText.trim()) voiceMode.pendingSpeech += finalText;
+                voiceMode.interimSpeech = interimText;
+                const combined = (voiceMode.pendingSpeech + ' ' + voiceMode.interimSpeech).trim();
+                if (combined) {
+                    messageInput.value = combined;
+                    updateControls();
+                    setVoiceStatus('Слушаю… Отправлю через 3 сек тишины');
+                }
+                scheduleVoiceSilenceSubmit();
+            }
+        };
+
+        rec.onerror = (event) => {
+            voiceMode.isListening = false;
+            if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+                showToast('Разрешите доступ к микрофону в браузере.');
+                stopVoiceMode();
+            }
+        };
+
+        rec.onend = () => {
+            voiceMode.isListening = false;
+            if (voiceMode.isActive && !voiceMode.isProcessing && !voiceMode.isSpeaking) {
+                clearTimeout(voiceMode.restartTimer);
+                voiceMode.restartTimer = setTimeout(() => startVoiceListening(), 250);
+            }
+        };
+
+        voiceMode.recognition = rec;
+        return true;
+    }
+
+    function startVoiceListening() {
+        if (!voiceMode.isActive) return;
+        if (voiceMode.isSpeaking || voiceMode.isProcessing || voiceMode.ttsWorkerRunning) return;
+        if (!voiceMode.recognition && !initSpeechRecognition()) {
+            showToast('Браузер не поддерживает распознавание речи. Используйте Chrome или Safari.');
+            stopVoiceMode();
+            return;
+        }
+        if (voiceMode.isListening) return;
+        clearTimeout(voiceMode.restartTimer);
+        voiceMode.restartTimer = setTimeout(() => {
+            if (!voiceMode.isActive || voiceMode.isListening || voiceMode.isProcessing || voiceMode.isSpeaking) return;
+            try {
+                voiceMode.recognition.start();
+            } catch (e) {
+                setTimeout(() => {
+                    if (voiceMode.isActive && !voiceMode.isListening && !voiceMode.isProcessing && !voiceMode.isSpeaking) {
+                        try { voiceMode.recognition.start(); } catch (e2) {}
+                    }
+                }, 350);
+            }
+        }, 100);
+    }
+
+    function stopVoiceListening() {
+        // НЕ сбрасываем silenceTimer, если он уже тикает для автоотправки
+        if (voiceMode.recognition) {
+            try { voiceMode.recognition.abort(); } catch (e) {}
+        }
+        voiceMode.isListening = false;
     }
 
     function scheduleVoiceSilenceSubmit() {
@@ -2373,7 +2248,10 @@ function escapeHtml(str) {
             voiceMode.pendingSpeech = '';
             voiceMode.interimSpeech = '';
             if (!text) return;
-            if (voiceMode.isProcessing) return;
+            if (voiceMode.isProcessing || voiceMode.isSpeaking) return;
+
+            setVoiceStatus('Отправляю запрос…');
+            stopVoiceListening();
             messageInput.value = '';
             updateControls();
             sendMessage(text);
@@ -2394,13 +2272,16 @@ function escapeHtml(str) {
     async function startVoiceMode() {
         if (voiceMode.isActive) return;
         unlockMobileAudio();
+        if (window.speechSynthesis) loadVoices();
         const ok = await ensureMicPermission();
         if (!ok) return;
         voiceMode.isActive = true;
         document.body.classList.add('voice-mode');
         micBtn.classList.add('voice-active');
-        setVoiceStatus('Слушаю…');
-        stopVadForInterrupt();
+        voiceMode.pendingSpeech = '';
+        voiceMode.interimSpeech = '';
+        clearTimeout(voiceMode.silenceTimer);
+        setVoiceStatus('Слушаю… (отправлю через 3 сек после паузы)');
         initSpeechRecognition();
         startVoiceListening();
         updateControls();
@@ -2414,7 +2295,6 @@ function escapeHtml(str) {
         clearTimeout(voiceMode.restartTimer);
         stopVoiceListening();
         interruptVoiceAssistant();
-        stopVadForInterrupt();
         setVoiceStatus('', false);
         voiceMode.pendingSpeech = '';
         voiceMode.interimSpeech = '';
@@ -2423,8 +2303,18 @@ function escapeHtml(str) {
 
     micBtn.addEventListener('click', async () => {
         unlockMobileAudio();
+        if (voiceMode.isSpeaking || voiceMode.isProcessing || voiceMode.ttsWorkerRunning) {
+            interruptVoiceAssistant();
+            return;
+        }
         if (voiceMode.isActive) stopVoiceMode();
         else await startVoiceMode();
+    });
+
+    voiceStatusBar.addEventListener('click', () => {
+        if (voiceMode.isSpeaking || voiceMode.isProcessing || voiceMode.ttsWorkerRunning) {
+            interruptVoiceAssistant();
+        }
     });
 
     messageInput.addEventListener('keydown', (e) => {
@@ -2445,6 +2335,7 @@ function escapeHtml(str) {
     function finalizeVoiceInput(rawText) {
         const text = cleanTextForTTS(rawText);
         if (!text) return;
+        stopVoiceListening();
         addMessage('user', text);
         chatHistory.push({ role: 'user', content: text });
         saveHistory();
@@ -2477,14 +2368,14 @@ function escapeHtml(str) {
             voiceMode.generationController = null;
 
             if (!voiceMode.ttsWorkerRunning && !voiceMode.ttsQueue.length) {
-                setVoiceStatus('Слушаю…');
+                setVoiceStatus('Слушаю… (отправлю через 3 сек после паузы)');
                 if (voiceMode.isActive) startVoiceListening();
             }
         }).catch(err => {
             if (thisGeneration !== voiceMode.generationId || err?.name === 'AbortError') return;
             voiceMode.isProcessing = false;
             voiceMode.generationController = null;
-            setVoiceStatus('Слушаю…');
+            setVoiceStatus('Слушаю… (отправлю через 3 сек после паузы)');
             if (voiceMode.isActive) startVoiceListening();
             console.error(err);
         });
@@ -2519,57 +2410,9 @@ function escapeHtml(str) {
         const { messageDiv, bubble } = createStreamingMessage();
 
         try {
-            const { fullText, imageGenStarted, searchStarted, preFetched } = await streamAIResponse(finalText, bubble, messageDiv);
+            const { fullText, imageGenStarted } = await streamAIResponse(finalText, bubble, messageDiv);
 
-            if (preFetched) {
-                messageDiv.classList.remove('streaming');
-                finishStreaming(messageDiv, fullText);
-                chatHistory.push({ role: 'assistant', content: stripAnswerTags(fullText) });
-                saveHistory();
-                if (!isAnswerComplete(fullText)) attachContinueButton(messageDiv, finalText, fullText, null);
-            } else if (searchStarted) {
-                const parsed = parseSearchCommand(fullText);
-                if (!parsed) {
-                    bubble.innerHTML = '<div class="image-error-text">❌ Не удалось распознать запрос для поиска</div>';
-                    messageDiv.classList.remove('streaming');
-                } else {
-                    bubble.innerHTML = `
-                        <span class="thinking-text">Выполняю поиск в интернете...</span>
-                        <div class="image-generating-text" style="font-size:.8rem;opacity:.6;">
-                            Запрос: ${escapeHtml(parsed.query.slice(0, 120))}${parsed.query.length > 120 ? '…' : ''}
-                        </div>
-                    `;
-                    scrollToBottom();
-                    try {
-                        const results = await runWebSearch(parsed.query);
-                        bubble.innerHTML = '<span class="thinking-text">Анализирую результаты...</span>';
-                        scrollToBottom();
-                        const searchMessages = [
-                            { role: 'system', content: 'Ты полезный русскоязычный помощник. Ответь на вопрос по результатам веб-поиска. Указывай источники и не выдумывай факты.' },
-                            ...chatHistory.filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string').slice(-20, -1),
-                            { role: 'user', content: finalText + '\n\nРезультаты веб-поиска:\n' + JSON.stringify(results) }
-                        ];
-                        let answerText = '';
-                        await streamPuterCompletion(searchMessages, (_delta, accumulated) => {
-                            answerText = accumulated;
-                            bubble.innerHTML = renderMarkdown(stripAnswerTags(answerText));
-                            addCopyButtons(bubble);
-                            scrollToBottom();
-                        });
-                        messageDiv.classList.remove('streaming');
-                        finishStreaming(messageDiv, answerText);
-                        chatHistory.push({ role: 'assistant', content: stripAnswerTags(answerText) });
-                        saveHistory();
-                        if (!isAnswerComplete(answerText)) attachContinueButton(messageDiv, finalText, answerText, null);
-                    } catch (e) {
-                        const hint = e.retryable ? 'Поиск временно недоступен.' : (e.message || 'Неизвестная ошибка');
-                        bubble.innerHTML = `<div class="image-error-text">❌ Ошибка поиска: ${escapeHtml(hint)}</div>`;
-                        messageDiv.classList.remove('streaming');
-                        chatHistory.push({ role: 'assistant', content: `[Ошибка поиска] ${hint}` });
-                        saveHistory();
-                    }
-                }
-            } else if (imageGenStarted) {
+            if (imageGenStarted) {
                 const parsed = parseImageGenCommand(fullText);
                 if (!parsed) {
                     bubble.innerHTML = '<div class="image-error-text">❌ Не удалось распознать команду генерации</div>';
@@ -2674,7 +2517,7 @@ function escapeHtml(str) {
         if (document.hidden) {
             if (voiceMode.recognition) { try { voiceMode.recognition.abort(); } catch (e) {} }
             if (window.speechSynthesis) window.speechSynthesis.cancel();
-        } else if (voiceMode.isActive) {
+        } else if (voiceMode.isActive && !voiceMode.isSpeaking && !voiceMode.isProcessing) {
             startVoiceListening();
         }
     });
