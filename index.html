@@ -184,7 +184,6 @@
             pointer-events: auto;
             animation: slideDown .3s ease forwards;
         }
-        .toast a { color: var(--accent); text-decoration: none; font-weight: 600; }
         @keyframes slideDown {
             from { opacity: 0; transform: translateY(-20px); }
             to { opacity: 1; transform: translateY(0); }
@@ -504,13 +503,6 @@
             margin: 0;
         }
 
-        .image-message-container {
-            display: flex;
-            flex-direction: column;
-            align-items: flex-start;
-            width: 100%;
-            margin-top: 10px;
-        }
         .code-wrapper {
             position: relative;
             margin: 16px 0;
@@ -563,96 +555,6 @@
             display: block;
             flex-shrink: 0;
         }
-        .image-wrapper {
-            position: relative;
-            display: inline-block;
-            max-width: 100%;
-            border-radius: 12px;
-            overflow: hidden;
-            box-shadow: 0 4px 12px rgba(0,0,0,.3);
-            cursor: pointer;
-        }
-        .image-wrapper img {
-            max-width: 100%;
-            max-height: 65vh;
-            display: block;
-            object-fit: contain;
-        }
-        .download-btn-overlay {
-            position: absolute;
-            bottom: 8px;
-            right: 8px;
-            background: rgba(0,0,0,.6);
-            color: #fff;
-            border: 1px solid rgba(255,255,255,.3);
-            border-radius: 50%;
-            width: 36px;
-            height: 36px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            cursor: pointer;
-            z-index: 2;
-            backdrop-filter: blur(4px);
-        }
-        .download-btn-overlay svg { width: 20px; height: 20px; }
-        .download-btn-overlay:hover { background: rgba(155,131,255,.9); }
-        .image-generating-text { font-style: italic; color: #a0b0d0; padding: 6px 0; }
-        .image-error-text { color: #ff6b6b; font-style: italic; padding: 6px 0; }
-
-        .modal-overlay {
-            display: none;
-            position: fixed;
-            inset: 0;
-            background: rgba(0,0,0,.9);
-            z-index: 10000;
-            justify-content: center;
-            align-items: center;
-            flex-direction: column;
-        }
-        .modal-overlay.active { display: flex; }
-        .modal-overlay img {
-            max-width: 95vw;
-            max-height: 90vh;
-            object-fit: contain;
-            border-radius: 8px;
-        }
-        .modal-close-btn {
-            position: fixed;
-            top: 20px;
-            right: 20px;
-            background: rgba(255,255,255,.1);
-            border: 2px solid rgba(255,255,255,.2);
-            color: #fff;
-            width: 50px;
-            height: 50px;
-            border-radius: 50%;
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            z-index: 10005;
-        }
-        .modal-close-btn:hover { background: rgba(255,71,87,.9); border-color: #ff4757; }
-        .modal-close-btn svg { width: 24px; height: 24px; }
-        .modal-download-btn {
-            position: fixed;
-            bottom: 20px;
-            right: 20px;
-            background: linear-gradient(135deg,#9b83ff,#7658e8);
-            border: none;
-            color: #fff;
-            width: 60px;
-            height: 60px;
-            border-radius: 50%;
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            z-index: 10001;
-            text-decoration: none;
-        }
-        .modal-download-btn svg { width: 28px; height: 28px; }
 
         .model-picker { position: relative; pointer-events: auto; }
         .model-picker-in-input { flex-shrink: 0; }
@@ -753,23 +655,6 @@
 </head>
 <body class="initial-state">
 
-<div class="modal-overlay" id="imageModal">
-    <button class="modal-close-btn" id="modalCloseBtn" title="Закрыть">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-            <line x1="18" y1="6" x2="6" y2="18"/>
-            <line x1="6" y1="6" x2="18" y2="18"/>
-        </svg>
-    </button>
-    <img id="modalImage" src="" alt="Просмотр">
-    <button class="modal-download-btn" id="modalDownloadBtn" title="Скачать">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-            <polyline points="7 10 12 15 17 10"/>
-            <line x1="12" y1="15" x2="12" y2="3"/>
-        </svg>
-    </button>
-</div>
-
 <div id="chat-view" class="view-container active">
     <div id="toast-container"></div>
     <div id="authWidget" class="auth-widget" aria-live="polite"></div>
@@ -824,7 +709,6 @@
 <script>
 if (window.puter) window.puter.quiet = true;
 
-const SERVER_URL = 'http://de-bots4.h1cloud.net:25072';
 const DEFAULT_MODEL = 'google/gemini-3.8-flash';
 const MODEL_STORAGE_KEY = 'ai_selected_model';
 
@@ -892,18 +776,10 @@ function initModelDropdown() {
 }
 initModelDropdown();
 
-(function initPuterAuthWidget() {
+// Авторизация без постоянного polling (убрали setInterval, чтобы не жечь request.count)
+(async function initPuterAuthWidget() {
     const widget = document.getElementById('authWidget');
     if (!widget) return;
-    let isRendering = false;
-
-    function getPuterUser() {
-        try {
-            if (!window.puter || !window.puter.auth) return null;
-            if (typeof puter.auth.getUser === 'function') return puter.auth.getUser();
-        } catch (e) { console.warn('getUser error:', e); }
-        return null;
-    }
 
     function extractUserInfo(user) {
         if (!user || typeof user !== 'object') return null;
@@ -931,7 +807,7 @@ initModelDropdown();
                         await puter.auth.signIn();
                         await refreshAuthUI();
                     }
-                } catch (e) { console.warn('Sign in canceled/failed:', e); }
+                } catch (e) { console.warn('Sign in failed:', e); }
             });
         }
     }
@@ -943,7 +819,7 @@ initModelDropdown();
         btn.className = 'auth-avatar-btn';
         btn.type = 'button';
         btn.title = username ? `Вы вошли как ${username}` : 'Профиль';
-        btn.setAttribute('aria-label', 'Профиль пользователя');
+        btn.setAttribute('aria-label', 'Профиль');
 
         if (avatar) {
             const img = document.createElement('img');
@@ -962,7 +838,7 @@ initModelDropdown();
             if (confirm('Выйти из аккаунта Puter?')) {
                 try {
                     if (window.puter?.auth?.signOut) await puter.auth.signOut();
-                } catch (e) { console.warn('Sign out error:', e); }
+                } catch (e) {}
                 await refreshAuthUI();
             }
         });
@@ -970,94 +846,29 @@ initModelDropdown();
     }
 
     async function refreshAuthUI() {
-        if (isRendering) return;
-        isRendering = true;
         try {
             let signedIn = false;
-            try {
-                if (window.puter?.auth?.isSignedIn) signedIn = await puter.auth.isSignedIn();
-            } catch (e) { signedIn = false; }
-
+            if (window.puter?.auth?.isSignedIn) {
+                signedIn = await puter.auth.isSignedIn();
+            }
             if (!signedIn) { renderLoginButton(); return; }
-
             let user = null;
-            try { user = await getPuterUser(); } catch (e) { user = null; }
-
+            if (typeof puter.auth.getUser === 'function') user = await puter.auth.getUser();
             const info = extractUserInfo(user);
-            if (info && (info.username || info.avatar)) renderAvatar(info);
-            else renderAvatar({ username: 'U', avatar: '' });
-        } finally { isRendering = false; }
+            renderAvatar(info || { username: 'U', avatar: '' });
+        } catch (e) {
+            renderLoginButton();
+        }
     }
 
-    refreshAuthUI();
-    setInterval(refreshAuthUI, 4000);
+    await refreshAuthUI();
     window.refreshPuterAuthUI = refreshAuthUI;
 })();
-
-const imageModal = document.getElementById('imageModal');
-const modalImage = document.getElementById('modalImage');
-const modalCloseBtn = document.getElementById('modalCloseBtn');
-const modalDownloadBtn = document.getElementById('modalDownloadBtn');
-let currentModalUrl = '';
-
-function openImageModal(url) {
-    currentModalUrl = url;
-    modalImage.src = url;
-    imageModal.classList.add('active');
-}
-function closeImageModal() {
-    imageModal.classList.remove('active');
-    modalImage.src = '';
-    currentModalUrl = '';
-}
-modalCloseBtn.addEventListener('click', closeImageModal);
-imageModal.addEventListener('click', (e) => {
-    if (e.target === imageModal) closeImageModal();
-});
-
-async function downloadImage(url) {
-    try {
-        const response = await fetch(url);
-        const blob = await response.blob();
-        const blobUrl = window.URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.style.display = 'none';
-        a.href = blobUrl;
-        a.download = `generated_image_${Date.now()}.png`;
-        document.body.appendChild(a);
-        a.click();
-        window.URL.revokeObjectURL(blobUrl);
-        document.body.removeChild(a);
-    } catch (e) {
-        console.error('Ошибка скачивания:', e);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `generated_image_${Date.now()}.png`;
-        a.target = '_blank';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-    }
-}
-modalDownloadBtn.addEventListener('click', () => {
-    if (currentModalUrl) downloadImage(currentModalUrl);
-});
 
 function stripAnswerTags(text) {
     if (!text) return text;
     return text.replace(/<answer>/g, '').replace(/<\/answer>/g, '');
 }
-function isAnswerComplete(rawText) {
-    if (!rawText) return false;
-    if (rawText.includes('</answer>')) return true;
-    let clean = stripAnswerTags(rawText).trim();
-    if (!clean) return false;
-    if (clean.endsWith('```') || clean.endsWith('|')) return false;
-    const lastChar = clean.slice(-1);
-    if (['.', '!', '?'].includes(lastChar)) return true;
-    return false;
-}
-
 function escapeHtml(str) {
     return String(str)
         .replace(/&/g, '&amp;')
@@ -1069,7 +880,7 @@ function escapeHtml(str) {
 
 (async function() {
     const STORAGE_KEY = 'chat_history_temp';
-    const MAX_PAIRS = 8;
+    const MAX_PAIRS = 3; // Было 8 — уменьшили историю, чтобы не жечь prompt_tokens
 
     const chatContainer = document.getElementById('chatContainer');
     const chatArea = document.getElementById('chatArea');
@@ -1092,7 +903,7 @@ function escapeHtml(str) {
                 toast.style.opacity = '0';
                 setTimeout(() => toast.remove(), 300);
             }
-        }, 6000);
+        }, 5000);
     }
 
     function resizeTextarea() {
@@ -1152,10 +963,6 @@ function escapeHtml(str) {
         let processedText = text.trimEnd();
         marked.setOptions({ gfm: true, breaks: true, smartLists: true });
         processedText = processedText.replace(/\n(\s*\*\*)/g, '\n\n$1');
-        processedText = processedText.replace(
-            /([a-zA-Z0-9.-]+\.[a-z]{2,})\s*(?:-\s*|\s+)\(?_?[^\n()]*?_?\)?\s*\((https?:\/\/[^\s)]+)\)/gi,
-            '[$1]($2)'
-        );
         processedText = processedText.replace(/```(\w*)\n([\s\S]*?)```/g, (match, lang, code) => {
             const escapedCode = code.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
             return `\n<pre><code class="language-${lang}">${escapedCode}</code></pre>\n`;
@@ -1224,7 +1031,6 @@ function escapeHtml(str) {
 
     function addMessage(role, content) {
         if (role === 'user') removeWelcome();
-
         const messageDiv = document.createElement('div');
         messageDiv.className = `message ${role === 'user' ? 'user-message' : 'ai-message'}`;
         const bubble = document.createElement('div');
@@ -1252,7 +1058,7 @@ function escapeHtml(str) {
         messageDiv.className = 'message ai-message streaming';
         const bubble = document.createElement('div');
         bubble.className = 'bubble';
-        bubble.innerHTML = '<span class="thinking-text">Думаю над запросом...</span>';
+        bubble.innerHTML = '<span class="thinking-text">Думаю...</span>';
         messageDiv.appendChild(bubble);
         chatContainer.appendChild(messageDiv);
         scrollToBottom();
@@ -1265,10 +1071,6 @@ function escapeHtml(str) {
         const cleanText = stripAnswerTags(finalText).trimEnd();
         bubble.innerHTML = renderMarkdown(cleanText);
         addCopyButtons(bubble);
-        if (isAnswerComplete(finalText)) {
-            const oldBtn = messageDiv.querySelector('.continue-btn-wrap');
-            if (oldBtn) oldBtn.remove();
-        }
         scrollToBottom();
     }
 
@@ -1290,36 +1092,20 @@ function escapeHtml(str) {
 
             btn.addEventListener('click', () => {
                 const code = pre.querySelector('code') ? pre.querySelector('code').innerText : pre.innerText;
-                const fallbackCopy = (text) => {
-                    const textArea = document.createElement("textarea");
-                    textArea.value = text;
-                    textArea.style.position = "fixed";
-                    textArea.style.top = "-9999px";
-                    textArea.style.left = "-9999px";
-                    document.body.appendChild(textArea);
-                    textArea.focus();
-                    textArea.select();
-                    try {
-                        document.execCommand('copy');
-                        btn.innerHTML = `${checkSvg} <span>Скопировано</span>`;
-                        setTimeout(() => { btn.innerHTML = `${copySvg} <span>Копировать</span>`; }, 2000);
-                    } catch (err) {
-                        btn.innerHTML = `❌ Ошибка`;
-                        setTimeout(() => { btn.innerHTML = `${copySvg} <span>Копировать</span>`; }, 2000);
-                    }
-                    document.body.removeChild(textArea);
-                };
-
                 if (navigator.clipboard && window.isSecureContext) {
                     navigator.clipboard.writeText(code).then(() => {
                         btn.innerHTML = `${checkSvg} <span>Скопировано</span>`;
                         setTimeout(() => { btn.innerHTML = `${copySvg} <span>Копировать</span>`; }, 2000);
-                    }).catch(() => { fallbackCopy(code); });
+                    }).catch(() => {});
                 } else {
-                    fallbackCopy(code);
+                    const ta = document.createElement('textarea');
+                    ta.value = code;
+                    document.body.appendChild(ta);
+                    ta.select();
+                    document.execCommand('copy');
+                    document.body.removeChild(ta);
                 }
             });
-
             wrapper.appendChild(btn);
         });
     }
@@ -1332,134 +1118,7 @@ function escapeHtml(str) {
         chatContainer.appendChild(welcomeDiv);
     }
 
-  //  function attachContinueButton(messageDiv, promptText, partialRaw, modelHint) {
-  //      const old = messageDiv.querySelector('.continue-btn-wrap');
-  //      if (old) old.remove();
-   //     const wrap = document.createElement('div');
-   //     wrap.className = 'continue-btn-wrap';
-   //     const btn = document.createElement('button');
-   //     btn.className = 'continue-btn';
-        //btn.innerHTML = 'Продолжить';
-   //     btn.addEventListener('click', async () => {
-   //         btn.disabled = true;
-   //         btn.innerHTML = '⏳...';
-   //         try {
-   //             await continueGeneration(messageDiv, promptText, partialRaw, modelHint);
-   //         } catch (e) {
-   //             console.error(e);
-   //             showToast('Не удалось продолжить: ' + e.message);
-   //             btn.disabled = false;
-    //            btn.innerHTML = 'Продолжить';
-    //        }
-     //   });
-    //    wrap.appendChild(btn);
-    //    messageDiv.appendChild(wrap);
-   //     scrollToBottom();
-   // }
-
-    async function continueGeneration(messageDiv, promptText, partialRaw, modelHint) {
-        const bubble = messageDiv.querySelector('.bubble');
-        const continueWrap = messageDiv.querySelector('.continue-btn-wrap');
-        if (continueWrap) continueWrap.style.display = 'none';
-
-        const messages = [
-            { role: 'system', content: 'Продолжи ответ на русском языке с того места, где он оборвался. Не повторяй уже написанное.' },
-            ...chatHistory.filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string').slice(-20),
-            { role: 'user', content: 'Продолжи следующий незавершённый ответ. Уже написанная часть:\n' + partialRaw + '\nИсходный запрос: ' + promptText }
-        ];
-        let newRaw = '';
-        await streamPuterCompletion(messages, (_delta, accumulated) => {
-            newRaw = accumulated;
-            bubble.innerHTML = renderMarkdown(stripAnswerTags(partialRaw) + newRaw);
-            scrollToBottom();
-        }, { useWebSearch: false });
-        if (!newRaw.trim()) {
-            showToast("Нейросеть не смогла продолжить. Попробуйте еще раз.");
-            if (continueWrap) continueWrap.style.display = 'flex';
-            return;
-        }
-        let normPartial = partialRaw.replace(/\r\n/g, '\n').trimEnd();
-        let normNew = newRaw.replace(/\r\n/g, '\n').trim();
-        const partialLines = normPartial.split('\n');
-        const lastLine = partialLines[partialLines.length - 1].trim();
-        let combinedRaw = "";
-        if (lastLine.startsWith('|')) {
-            partialLines.pop();
-            const baseText = partialLines.join('\n').trimEnd();
-            if (normNew.startsWith('|')) combinedRaw = baseText + '\n' + normNew;
-            else combinedRaw = baseText + '\n\n' + normNew;
-        } else {
-            combinedRaw = normPartial + '\n' + normNew;
-        }
-        combinedRaw = combinedRaw.trimEnd();
-        bubble.innerHTML = renderMarkdown(stripAnswerTags(combinedRaw));
-        addCopyButtons(bubble);
-        if (chatHistory.length > 0) {
-            chatHistory[chatHistory.length - 1] = { role: 'assistant', content: stripAnswerTags(combinedRaw) };
-            saveHistory();
-        }
-        if (continueWrap) continueWrap.remove();
-        if (!isAnswerComplete(combinedRaw)) {
-            attachContinueButton(messageDiv, promptText, combinedRaw, modelHint);
-        } else {
-            const oldBtn = messageDiv.querySelector('.continue-btn-wrap');
-            if (oldBtn) oldBtn.remove();
-        }
-    }
-
-    const IMAGE_GEN_RE = /\/image_gen\s+([\s\S]*?)(?=<\/answer>|$)/;
-
-    function parseImageGenCommand(rawText) {
-        if (typeof rawText !== 'string') return null;
-        const match = rawText.match(IMAGE_GEN_RE);
-        if (!match) return null;
-        let body = match[1].trim();
-        let size = null;
-        let quality = null;
-        const sizeMatch = body.match(/--size:([^\s]+)/);
-        if (sizeMatch) { size = sizeMatch[1].trim(); body = body.replace(sizeMatch[0], '').trim(); }
-        const qualityMatch = body.match(/--quality:([^\s]+)/);
-        if (qualityMatch) { quality = qualityMatch[1].trim(); body = body.replace(qualityMatch[0], '').trim(); }
-        const prompt = body.trim();
-        if (!prompt) return null;
-        return { prompt, size, quality };
-    }
-
-    async function generateImageOnSite(prompt, size, quality) {
-        const payload = { prompt };
-        if (size) payload.size = size;
-        if (quality) payload.quality = quality;
-        try {
-            const response = await fetch(`${SERVER_URL}/api/generate_image`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-            });
-            if (response.status === 429) {
-                let errMsg = 'Лимит генерации: 5 изображений в минуту. Подождите.';
-                try {
-                    const errData = await response.json();
-                    if (errData && errData.error) errMsg = errData.error;
-                } catch (e) {}
-                throw new Error(errMsg);
-            }
-            if (!response.ok) {
-                let errMsg = `HTTP ${response.status}`;
-                try {
-                    const errData = await response.json();
-                    if (errData && errData.error) errMsg = errData.error;
-                } catch (e) {}
-                throw new Error(errMsg);
-            }
-            const data = await response.json();
-            if (!data || !data.url) throw new Error('Сервер не вернул URL изображения');
-            return data.url;
-        } catch (e) {
-            console.error("Ошибка генерации:", e);
-            throw e;
-        }
-    }
-
+    // ===== ЭКОНОМНЫЙ ЗАПРОС: одна модель, max_tokens=800, история 6 сообщений, без thinking =====
     function extractDelta(part) {
         if (!part) return '';
         if (typeof part === 'string') return part;
@@ -1472,133 +1131,82 @@ function escapeHtml(str) {
         return '';
     }
 
-    function isModelNotFoundError(err) {
-        const msg = String(
-            err?.message ||
-            err?.error ||
-            (typeof err === 'string' ? err : '')
-        ).toLowerCase();
-        return msg.includes('model not found') || msg.includes('model_not_found') || msg.includes('does not exist');
-    }
-
     async function streamPuterCompletion(messages, onDelta, options = {}) {
         if (!window.puter?.ai?.chat) {
-            throw new Error('Puter.js не загрузился. Проверьте подключение к интернету и обновите страницу.');
+            throw new Error('Puter.js не загрузился.');
         }
 
-        const useWebSearch = options.useWebSearch !== false;
-
-        // Кандидаты для веб-поиска: сначала выбранная модель, затем OpenAI и дефолтная Gemini
-        const searchCandidates = [];
-        if (selectedModel) searchCandidates.push(selectedModel);
-        ['openai/gpt-6.3-astra', 'google/gemini-3.8-flash', 'google/gemini-4-carbon', 'openai/gpt-4o-search-preview']
-            .forEach(m => { if (!searchCandidates.includes(m)) searchCandidates.push(m); });
-
-        const tryStream = async (modelName, withTools) => {
-            const chatOptions = {
-                model: modelName,
-                temperature: 0.7,
-                max_tokens: 4096,
-                stream: true
-            };
-            if (withTools) chatOptions.tools = [{ type: 'web_search' }];
-            if (options.signal) chatOptions.signal = options.signal;
-
-            const stream = await puter.ai.chat(messages, chatOptions);
-            let result = '';
-            if (stream && stream[Symbol.asyncIterator]) {
-                for await (const part of stream) {
-                    if (part?.type === 'error') {
-                        const errObj = part.error ?? part;
-                        const msg = typeof errObj === 'string' ? errObj : (errObj.message || JSON.stringify(errObj));
-                        throw new Error(String(msg || 'Ошибка потока модели'));
-                    }
-                    const delta = extractDelta(part);
-                    if (delta) {
-                        result += delta;
-                        onDelta?.(delta, result);
-                    }
-                }
-            } else {
-                const content = stream?.message?.content ?? stream?.content ?? stream;
-                result = Array.isArray(content)
-                    ? content.map(x => typeof x === 'string' ? x : (x?.text || '')).join('')
-                    : String(content ?? '');
-                if (result) onDelta?.(result, result);
-            }
-            return String(result || '');
+        const chatOptions = {
+            model: options.model || selectedModel,
+            temperature: 0.5,
+            max_tokens: 800,
+            stream: true
         };
 
-        let lastError = null;
+        // Отключаем дорогие thinking-токены у Gemini, если поддерживается
+        if (chatOptions.model.includes('gemini')) {
+            chatOptions.reasoning_effort = 'none';
+            chatOptions.thinking = { type: 'disabled' };
+        }
 
-        // 1) Если нужен поиск — пробуем с tools: [{ type: "web_search" }]
-        if (useWebSearch) {
-            for (const candidate of searchCandidates) {
-                try {
-                    return await tryStream(candidate, true);
-                } catch (err) {
-                    lastError = err;
-                    if (err?.name === 'AbortError') throw err;
-                    console.warn('Web search attempt failed:', candidate, err?.message || err);
+        if (options.signal) chatOptions.signal = options.signal;
+
+        const stream = await puter.ai.chat(messages, chatOptions);
+        let result = '';
+        if (stream && stream[Symbol.asyncIterator]) {
+            for await (const part of stream) {
+                if (part?.type === 'error') {
+                    const errObj = part.error ?? part;
+                    const msg = typeof errObj === 'string' ? errObj : (errObj.message || JSON.stringify(errObj));
+                    throw new Error(String(msg || 'Ошибка потока модели'));
+                }
+                const delta = extractDelta(part);
+                if (delta) {
+                    result += delta;
+                    onDelta?.(delta, result);
                 }
             }
+        } else {
+            const content = stream?.message?.content ?? stream?.content ?? stream;
+            result = Array.isArray(content)
+                ? content.map(x => typeof x === 'string' ? x : (x?.text || '')).join('')
+                : String(content ?? '');
+            if (result) onDelta?.(result, result);
         }
-
-        // 2) Fallback без tools: выбранная модель, затем дефолтная Gemini
-        const plainCandidates = [];
-        if (selectedModel) plainCandidates.push(selectedModel);
-        if (!plainCandidates.includes(DEFAULT_MODEL)) plainCandidates.push(DEFAULT_MODEL);
-
-        for (const candidate of plainCandidates) {
-            try {
-                return await tryStream(candidate, false);
-            } catch (err) {
-                lastError = err;
-                if (err?.name === 'AbortError') throw err;
-                console.warn('Plain attempt failed:', candidate, err?.message || err);
-            }
-        }
-
-        throw lastError || new Error('Не удалось получить ответ от модели.');
+        return String(result || '');
     }
 
     async function streamAIResponse(userText, bubble, messageDiv, onDeltaForVoice) {
+        // Только последние 6 сообщений вместо 24
         const history = chatHistory
             .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
-            .slice(0, -1).slice(-24);
+            .slice(-6);
 
         scrollToBottom(true);
 
-        let systemPrompt = voiceMode.isActive
-            ? 'Ты голосовой собеседник. Отвечай на русском языке естественно и дружелюбно, как в живом разговоре. Не используй Markdown, таблицы и сложную разметку, потому что ответ будет озвучен. Не повторяй вопрос. Обычно отвечай кратко.'
-            : 'Ты полезный русскоязычный ИИ-помощник. Отвечай точно, понятно и по делу. Используй Markdown, когда это улучшает читаемость. Если информации недостаточно, уточняй. При необходимости используй веб-поиск для получения актуальной информации (курсы валют, погода, новости и т.п.).';
+        const systemPrompt = voiceMode.isActive
+            ? 'Ты голосовой собеседник. Отвечай кратко (1-3 предложения) на русском, без Markdown.'
+            : 'Ты полезный русскоязычный ИИ-помощник. Отвечай точно и кратко. Используй Markdown, если нужно.';
 
-        let messages = [
+        const messages = [
             { role: 'system', content: systemPrompt },
             ...history,
             { role: 'user', content: userText || 'Привет' }
         ];
 
         if (!voiceMode.isActive) {
-            bubble.innerHTML = '<span class="thinking-text">🌐 Ищу в интернете и думаю...</span>';
+            bubble.innerHTML = '<span class="thinking-text">Думаю...</span>';
             scrollToBottom();
         }
 
         let fullText = '';
-        let imageGenStarted = false;
-
         try {
             const signal = (onDeltaForVoice && voiceMode.generationController) ? voiceMode.generationController.signal : undefined;
             fullText = await streamPuterCompletion(messages, (_delta, accumulated) => {
-                if (!imageGenStarted && accumulated.includes('/image_gen')) {
-                    imageGenStarted = true;
-                    bubble.innerHTML = '<div class="image-generating-text">🖼 Генерация изображения...</div>';
-                    return;
-                }
                 bubble.innerHTML = renderMarkdown(stripAnswerTags(accumulated));
                 scrollToBottom();
                 if (onDeltaForVoice) onDeltaForVoice(accumulated);
-            }, { signal, useWebSearch: !voiceMode.isActive });
+            }, { signal });
         } catch (error) {
             if (error?.name === 'AbortError') {
                 messageDiv.classList.remove('streaming');
@@ -1606,17 +1214,17 @@ function escapeHtml(str) {
             }
             const msg = (error && (error.message || error.error || error.detail))
                 || (typeof error === 'string' ? error : 'Не удалось получить ответ.');
-            bubble.innerHTML = `<div class="image-error-text">❌ Ошибка: ${escapeHtml(String(msg))}</div>`;
+            bubble.innerHTML = `<div style="color:#ff6b6b">❌ ${escapeHtml(String(msg))}</div>`;
             messageDiv.classList.remove('streaming');
             throw new Error(String(msg));
         }
 
         fullText = String(fullText || '');
         if (!fullText.trim()) throw new Error('Модель вернула пустой ответ.');
-        if (imageGenStarted) return { fullText, imageGenStarted: true };
-        return { fullText, imageGenStarted: false };
+        return { fullText };
     }
 
+    // ===== ГОЛОС: бесплатный системный speechSynthesis, 3 сек тишины =====
     const VOICE_SILENCE_MS = 3000;
     const VAD_THRESHOLD = 0.045;
     const VAD_REQUIRED_FRAMES = 4;
@@ -1708,19 +1316,15 @@ function escapeHtml(str) {
     function enqueueVoiceTTS(text) {
         const clean = cleanTextForTTS(text);
         if (!clean) return;
-        let parts = [clean];
-        if (clean.length > 180) {
-            parts = [];
-            let s = clean;
-            while (s.length > 180) {
-                let cut = s.lastIndexOf(' ', 180);
-                if (cut < 60) cut = 180;
-                parts.push(s.slice(0, cut).trim());
-                s = s.slice(cut).trim();
-            }
-            if (s) parts.push(s);
+        // Группируем до 300 символов, чтобы не делать сотни TTS-запросов
+        let s = clean;
+        while (s.length > 300) {
+            let cut = s.lastIndexOf(' ', 300);
+            if (cut < 80) cut = 300;
+            voiceMode.ttsQueue.push(s.slice(0, cut).trim());
+            s = s.slice(cut).trim();
         }
-        parts.forEach(p => voiceMode.ttsQueue.push(p));
+        if (s) voiceMode.ttsQueue.push(s);
         processVoiceTTSQueue();
     }
 
@@ -1735,9 +1339,7 @@ function escapeHtml(str) {
                 const AC = window.AudioContext || window.webkitAudioContext;
                 voiceMode.audioCtx = new AC();
             }
-            if (voiceMode.audioCtx.state === 'suspended') {
-                await voiceMode.audioCtx.resume().catch(() => {});
-            }
+            if (voiceMode.audioCtx.state === 'suspended') await voiceMode.audioCtx.resume().catch(() => {});
             const source = voiceMode.audioCtx.createMediaStreamSource(voiceMode.vadStream);
             const analyser = voiceMode.audioCtx.createAnalyser();
             analyser.fftSize = 512;
@@ -1816,14 +1418,10 @@ function escapeHtml(str) {
                         resolve(ok);
                     };
                     u.onend = () => finish(true);
-                    u.onerror = (e) => {
-                        console.warn('speechSynthesis error:', e);
-                        finish(false);
-                    };
+                    u.onerror = () => finish(false);
                     const safety = setTimeout(() => finish(true), Math.max(5000, text.length * 120));
                     window.speechSynthesis.speak(u);
                 } catch (e) {
-                    console.warn('speak error:', e);
                     resolve(false);
                 }
             };
@@ -1845,6 +1443,7 @@ function escapeHtml(str) {
         });
     }
 
+    // Платный Puter TTS используется только если вообще нет системных голосов
     async function speakWithPuterFallback(text, gen) {
         if (!window.puter?.ai?.txt2speech) return false;
         try {
@@ -1861,7 +1460,6 @@ function escapeHtml(str) {
             });
             return true;
         } catch (e) {
-            console.warn('Puter TTS fallback failed:', e);
             return false;
         }
     }
@@ -1935,13 +1533,10 @@ function escapeHtml(str) {
         rec.interimResults = true;
         rec.maxAlternatives = 1;
 
-        rec.onstart = () => {
-            voiceMode.isListening = true;
-        };
+        rec.onstart = () => { voiceMode.isListening = true; };
 
         rec.onresult = (event) => {
             if (voiceMode.isSpeaking || voiceMode.isProcessing || voiceMode.ttsWorkerRunning) return;
-
             let finalText = '';
             let interimText = '';
             for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -1965,7 +1560,7 @@ function escapeHtml(str) {
         rec.onerror = (event) => {
             voiceMode.isListening = false;
             if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-                showToast('Разрешите доступ к микрофону в браузере.');
+                showToast('Разрешите доступ к микрофону.');
                 stopVoiceMode();
             }
         };
@@ -1986,7 +1581,7 @@ function escapeHtml(str) {
         if (!voiceMode.isActive) return;
         if (voiceMode.isSpeaking || voiceMode.isProcessing || voiceMode.ttsWorkerRunning) return;
         if (!voiceMode.recognition && !initSpeechRecognition()) {
-            showToast('Браузер не поддерживает распознавание речи. Используйте Chrome или Safari.');
+            showToast('Браузер не поддерживает распознавание речи.');
             stopVoiceMode();
             return;
         }
@@ -1994,9 +1589,7 @@ function escapeHtml(str) {
         clearTimeout(voiceMode.restartTimer);
         voiceMode.restartTimer = setTimeout(() => {
             if (!voiceMode.isActive || voiceMode.isListening || voiceMode.isProcessing || voiceMode.isSpeaking) return;
-            try {
-                voiceMode.recognition.start();
-            } catch (e) {
+            try { voiceMode.recognition.start(); } catch (e) {
                 setTimeout(() => {
                     if (voiceMode.isActive && !voiceMode.isListening && !voiceMode.isProcessing && !voiceMode.isSpeaking) {
                         try { voiceMode.recognition.start(); } catch (e2) {}
@@ -2021,7 +1614,6 @@ function escapeHtml(str) {
             voiceMode.interimSpeech = '';
             if (!text) return;
             if (voiceMode.isProcessing || voiceMode.isSpeaking) return;
-
             stopVoiceListening();
             messageInput.value = '';
             updateControls();
@@ -2035,7 +1627,7 @@ function escapeHtml(str) {
             stream.getTracks().forEach(t => t.stop());
             return true;
         } catch (e) {
-            showToast('Разрешите доступ к микрофону в настройках браузера.');
+            showToast('Разрешите доступ к микрофону.');
             return false;
         }
     }
@@ -2085,15 +1677,12 @@ function escapeHtml(str) {
     messageInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
-            if (!isGenerating && messageInput.value.trim()) {
-                sendMessage();
-            }
+            if (!isGenerating && messageInput.value.trim()) sendMessage();
         }
     });
 
     sendBtn.addEventListener('click', () => {
-        if (isGenerating) return;
-        if (!messageInput.value.trim()) return;
+        if (isGenerating || !messageInput.value.trim()) return;
         sendMessage();
     });
 
@@ -2121,11 +1710,11 @@ function escapeHtml(str) {
             ttsRemainder += delta;
             const split = sentenceChunks(ttsRemainder, false);
             ttsRemainder = split.rest;
-            split.chunks.forEach(enqueueVoiceTTS);
+            if (split.chunks.length) enqueueVoiceTTS(split.chunks.join(' '));
         }).then(({ fullText }) => {
             if (thisGeneration !== voiceMode.generationId) return;
             const finalSplit = sentenceChunks(ttsRemainder, true);
-            finalSplit.chunks.forEach(enqueueVoiceTTS);
+            if (finalSplit.chunks.length) enqueueVoiceTTS(finalSplit.chunks.join(' '));
             finishStreaming(messageDiv, fullText);
             chatHistory.push({ role: 'assistant', content: stripAnswerTags(fullText) });
             saveHistory();
@@ -2146,8 +1735,7 @@ function escapeHtml(str) {
 
     async function sendMessage(voiceText = null) {
         const rawText = (voiceText !== null ? voiceText : messageInput.value).trim();
-        if (!rawText) return;
-        if (isGenerating) return;
+        if (!rawText || isGenerating) return;
 
         if (voiceMode.isActive && voiceText !== null) {
             finalizeVoiceInput(rawText);
@@ -2155,115 +1743,30 @@ function escapeHtml(str) {
         }
 
         removeWelcome();
-
-        const finalText = rawText;
-
-        addMessage('user', finalText);
-
+        addMessage('user', rawText);
         messageInput.value = '';
         messageInput.style.height = 'auto';
         isGenerating = true;
         updateControls();
 
-        chatHistory.push({ role: 'user', content: finalText });
+        chatHistory.push({ role: 'user', content: rawText });
         saveHistory();
 
         const { messageDiv, bubble } = createStreamingMessage();
 
         try {
-            const { fullText, imageGenStarted } = await streamAIResponse(finalText, bubble, messageDiv);
-
-            if (imageGenStarted) {
-                const parsed = parseImageGenCommand(fullText);
-                if (!parsed) {
-                    bubble.innerHTML = '<div class="image-error-text">❌ Не удалось распознать команду генерации</div>';
-                    messageDiv.classList.remove('streaming');
-                } else {
-                    const { prompt: imgPrompt, size: imgSize, quality: imgQuality } = parsed;
-                    bubble.innerHTML = `
-                        <div class="image-generating-text">🖼 Генерация изображения...</div>
-                        <div class="image-generating-text" style="font-size:.8rem;opacity:.6;">
-                            Промпт: ${escapeHtml(imgPrompt.slice(0, 120))}${imgPrompt.length > 120 ? '…' : ''}
-                        </div>
-                    `;
-                    scrollToBottom();
-                    try {
-                        const imageUrl = await generateImageOnSite(imgPrompt, imgSize, imgQuality);
-                        bubble.innerHTML = '';
-                        messageDiv.classList.remove('streaming');
-                        const container = document.createElement('div');
-                        container.className = 'image-message-container';
-                        const wrapper = document.createElement('div');
-                        wrapper.className = 'image-wrapper';
-                        const img = document.createElement('img');
-                        img.src = imageUrl;
-                        img.alt = imgPrompt;
-                        img.loading = 'lazy';
-                        img.addEventListener('click', () => openImageModal(imageUrl));
-                        const downloadBtn = document.createElement('div');
-                        downloadBtn.className = 'download-btn-overlay';
-                        downloadBtn.title = 'Скачать';
-                        downloadBtn.innerHTML = `
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round">
-                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                                <polyline points="7 10 12 15 17 10"/>
-                                <line x1="12" y1="15" x2="12" y2="3"/>
-                            </svg>
-                        `;
-                        downloadBtn.addEventListener('click', (e) => {
-                            e.stopPropagation();
-                            downloadImage(imageUrl);
-                        });
-                        wrapper.appendChild(img);
-                        wrapper.appendChild(downloadBtn);
-                        container.appendChild(wrapper);
-                        bubble.appendChild(container);
-                        scrollToBottom();
-                        chatHistory.push({ role: 'assistant', content: `[Сгенерировано изображение] ${imgPrompt}` });
-                        saveHistory();
-                    } catch (genErr) {
-                        const hint = genErr.message || 'Неизвестная ошибка';
-                        bubble.innerHTML = `<div class="image-error-text">❌ Ошибка генерации: ${escapeHtml(hint)}</div>`;
-                        messageDiv.classList.remove('streaming');
-                        chatHistory.push({ role: 'assistant', content: `[Ошибка генерации] ${hint}` });
-                        saveHistory();
-                    }
-                }
-            } else {
-                const safeFullText = typeof fullText === 'string' ? fullText : String(fullText ?? '');
-                if (!safeFullText.trim()) throw new Error('Empty response');
-
-                if (safeFullText.includes('Ошибка API:') || safeFullText.includes('Ошибка API ')) {
-                    bubble.innerHTML = `<div class="image-error-text">❌ ${escapeHtml(safeFullText)}</div>`;
-                    messageDiv.classList.remove('streaming');
-                    chatHistory.pop();
-                    saveHistory();
-                    return;
-                }
-
-                finishStreaming(messageDiv, safeFullText);
-                chatHistory.push({ role: 'assistant', content: stripAnswerTags(safeFullText) });
-                saveHistory();
-                if (!isAnswerComplete(safeFullText)) attachContinueButton(messageDiv, finalText, safeFullText, null);
-            }
-        } catch (error) {
-            let rawMsg = 'Неизвестная ошибка';
-            if (typeof error === 'string') rawMsg = error;
-            else if (error && typeof error === 'object') {
-                const candidate = error.message ?? error.error ?? error.detail ?? error.reason ?? error.statusText;
-                if (typeof candidate === 'string') rawMsg = candidate;
-                else if (candidate && typeof candidate === 'object') {
-                    try { rawMsg = candidate.message || JSON.stringify(candidate); } catch { rawMsg = 'Неизвестная ошибка'; }
-                } else {
-                    try { rawMsg = JSON.stringify(error); } catch { rawMsg = 'Неизвестная ошибка'; }
-                }
-            } else if (error != null) rawMsg = String(error);
-            rawMsg = String(rawMsg);
-            const errorMsg = rawMsg.includes('Rate limit') ? `⚠ ${rawMsg}` : `❌ Ошибка: ${rawMsg}`;
-            bubble.innerHTML = renderMarkdown(errorMsg);
-            messageDiv.classList.remove('streaming');
-            chatHistory.pop();
+            const { fullText } = await streamAIResponse(rawText, bubble, messageDiv);
+            finishStreaming(messageDiv, fullText);
+            chatHistory.push({ role: 'assistant', content: stripAnswerTags(fullText) });
             saveHistory();
+        } catch (error) {
+            if (error?.name !== 'AbortError') {
+                const msg = error?.message || String(error);
+                bubble.innerHTML = `<div style="color:#ff6b6b">❌ Ошибка: ${escapeHtml(msg)}</div>`;
+                messageDiv.classList.remove('streaming');
+                chatHistory.pop();
+                saveHistory();
+            }
         } finally {
             isGenerating = false;
             updateControls();
