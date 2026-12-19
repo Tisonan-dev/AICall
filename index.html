@@ -637,34 +637,7 @@
         .preview-code .ext { background: #5f27cd; }
 
         .voice-status-bar {
-            position: fixed;
-            top: 56px;
-            left: 50%;
-            transform: translateX(-50%);
-            z-index: 1400;
-            background: rgba(25,25,30,.95);
-            border: 1px solid #3a3a3a;
-            border-radius: 999px;
-            padding: 8px 16px;
-            font-size: 12px;
-            color: #ddd;
-            display: none;
-            align-items: center;
-            gap: 8px;
-            cursor: pointer;
-            user-select: none;
-        }
-        .voice-status-bar.visible { display: flex; }
-        .voice-dot {
-            width: 8px;
-            height: 8px;
-            border-radius: 50%;
-            background: var(--accent);
-            animation: voicePulse 1.2s infinite;
-        }
-        @keyframes voicePulse {
-            0%, 100% { opacity: 1; transform: scale(1); }
-            50% { opacity: .4; transform: scale(.8); }
+            display: none !important;
         }
 
         .image-message-container {
@@ -902,7 +875,6 @@
             .auth-widget { top: 10px; right: 10px; }
             .auth-login-btn { height: 34px; padding: 0 12px; font-size: 13px; }
             .auth-avatar-btn { width: 34px; height: 34px; }
-            .voice-status-bar { top: 52px; font-size: 11px; padding: 6px 12px; max-width: 92vw; text-align: center; }
         }
 
         @media (max-width: 420px) {
@@ -944,11 +916,6 @@
     </div>
     <div id="toast-container"></div>
     <div id="authWidget" class="auth-widget" aria-live="polite"></div>
-
-    <div class="voice-status-bar" id="voiceStatusBar">
-        <span class="voice-dot"></span>
-        <span id="voiceStatusText">Слушаю…</span>
-    </div>
 
     <div class="main-wrapper">
         <div class="chat-area" id="chatArea">
@@ -1264,8 +1231,6 @@ function escapeHtml(str) {
     const previewArea = document.getElementById('previewArea');
     const toastContainer = document.getElementById('toast-container');
     const dragOverlay = document.getElementById('dragOverlay');
-    const voiceStatusBar = document.getElementById('voiceStatusBar');
-    const voiceStatusText = document.getElementById('voiceStatusText');
 
     let isGenerating = false;
     let chatHistory = [];
@@ -1446,6 +1411,11 @@ function escapeHtml(str) {
         ttsGeneration: 0,
         generationId: 0,
         generationController: null,
+        vadStream: null,
+        audioCtx: null,
+        analyser: null,
+        vadRafId: null,
+        vadCooldownUntil: 0,
     };
 
     function updateControls() {
@@ -1908,12 +1878,16 @@ function escapeHtml(str) {
 
         fullText = String(fullText || '');
         if (!fullText.trim()) throw new Error('Gemini вернула пустой ответ.');
-        if (imageGenStarted) return { fullText, imageGenStarted: true, searchStarted: false };
-        return { fullText, imageGenStarted: false, searchStarted: false, preFetched: false };
+        if (imageGenStarted) return { fullText, imageGenStarted: true };
+        return { fullText, imageGenStarted: false };
     }
 
-    // ===== ГОЛОСОВОЙ РЕЖИМ: 3 СЕК ТИШИНЫ -> АВТООТПРАВКА, TTS СИСТЕМНЫМ ГОЛОСОМ =====
+    // ===== ГОЛОСОВОЙ РЕЖИМ: 3 СЕК ТИШИНЫ + ПЕРЕБИВАНИЕ ЧЕРЕЗ VAD =====
     const VOICE_SILENCE_MS = 3000;
+    const VAD_THRESHOLD = 0.045;
+    const VAD_REQUIRED_FRAMES = 4;
+    const VAD_COOLDOWN_MS = 800;
+    let vadLoudFrames = 0;
 
     let mobileAudioUnlocked = false;
     function unlockMobileAudio() {
@@ -1940,12 +1914,6 @@ function escapeHtml(str) {
     document.addEventListener('touchstart', unlockMobileAudio, { once: true, capture: true });
     document.addEventListener('touchend', unlockMobileAudio, { once: true, capture: true });
     document.addEventListener('keydown', unlockMobileAudio, { once: true, capture: true });
-
-    function setVoiceStatus(text, visible = true) {
-        if (!voiceStatusBar || !voiceStatusText) return;
-        voiceStatusText.textContent = text;
-        voiceStatusBar.classList.toggle('visible', visible);
-    }
 
     let cachedVoices = [];
     function loadVoices() {
@@ -2006,7 +1974,6 @@ function escapeHtml(str) {
     function enqueueVoiceTTS(text) {
         const clean = cleanTextForTTS(text);
         if (!clean) return;
-        // Разбиваем длинные предложения на куски ~180 символов, чтобы Android не обрезал
         let parts = [clean];
         if (clean.length > 180) {
             parts = [];
@@ -2021,6 +1988,79 @@ function escapeHtml(str) {
         }
         parts.forEach(p => voiceMode.ttsQueue.push(p));
         processVoiceTTSQueue();
+    }
+
+    // ===== VAD для перебивания во время речи ИИ =====
+    async function startVadForInterrupt() {
+        if (voiceMode.vadStream) return;
+        if (!navigator.mediaDevices?.getUserMedia) return;
+        try {
+            voiceMode.vadStream = await navigator.mediaDevices.getUserMedia({
+                audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+            });
+            if (!voiceMode.audioCtx) {
+                const AC = window.AudioContext || window.webkitAudioContext;
+                voiceMode.audioCtx = new AC();
+            }
+            if (voiceMode.audioCtx.state === 'suspended') {
+                await voiceMode.audioCtx.resume().catch(() => {});
+            }
+            const source = voiceMode.audioCtx.createMediaStreamSource(voiceMode.vadStream);
+            const analyser = voiceMode.audioCtx.createAnalyser();
+            analyser.fftSize = 512;
+            analyser.smoothingTimeConstant = 0.6;
+            source.connect(analyser);
+            voiceMode.analyser = analyser;
+            vadLoudFrames = 0;
+            startVadLoop();
+        } catch (e) {
+            console.warn('VAD start error:', e);
+        }
+    }
+
+    function stopVadForInterrupt() {
+        if (voiceMode.vadRafId) {
+            cancelAnimationFrame(voiceMode.vadRafId);
+            voiceMode.vadRafId = null;
+        }
+        if (voiceMode.vadStream) {
+            voiceMode.vadStream.getTracks().forEach(t => t.stop());
+            voiceMode.vadStream = null;
+        }
+        voiceMode.analyser = null;
+        vadLoudFrames = 0;
+    }
+
+    function startVadLoop() {
+        if (!voiceMode.analyser) return;
+        const data = new Uint8Array(voiceMode.analyser.fftSize);
+        const loop = () => {
+            if (!voiceMode.analyser) return;
+            voiceMode.vadRafId = requestAnimationFrame(loop);
+            voiceMode.analyser.getByteTimeDomainData(data);
+            let sumSq = 0;
+            for (let i = 0; i < data.length; i++) {
+                const v = (data[i] - 128) / 128;
+                sumSq += v * v;
+            }
+            const rms = Math.sqrt(sumSq / data.length);
+            if (voiceMode.isSpeaking) {
+                const now = performance.now();
+                if (rms > VAD_THRESHOLD && now > voiceMode.vadCooldownUntil) {
+                    vadLoudFrames++;
+                    if (vadLoudFrames >= VAD_REQUIRED_FRAMES) {
+                        vadLoudFrames = 0;
+                        voiceMode.vadCooldownUntil = now + VAD_COOLDOWN_MS;
+                        interruptVoiceAssistant();
+                    }
+                } else {
+                    vadLoudFrames = Math.max(0, vadLoudFrames - 1);
+                }
+            } else {
+                vadLoudFrames = 0;
+            }
+        };
+        loop();
     }
 
     function speakOneChunkWithSystem(text) {
@@ -2102,9 +2142,12 @@ function escapeHtml(str) {
             const text = voiceMode.ttsQueue.shift();
             if (!text || gen !== voiceMode.ttsGeneration) continue;
 
+            // ВАЖНО: отключаем SpeechRecognition, чтобы не было конфликта за микрофон,
+            // но ВКЛЮЧАЕМ VAD для перебивания
             stopVoiceListening();
+            await startVadForInterrupt();
+
             voiceMode.isSpeaking = true;
-            setVoiceStatus('ИИ говорит · нажмите 🎙 или сюда, чтобы перебить');
 
             const hasSystemVoice = !!(window.speechSynthesis && (pickBestRussianVoice() || cachedVoices.length > 0));
             let ok = false;
@@ -2120,8 +2163,9 @@ function escapeHtml(str) {
         if (gen !== voiceMode.ttsGeneration) return;
         voiceMode.ttsWorkerRunning = false;
         voiceMode.isSpeaking = false;
+        stopVadForInterrupt();
+
         if (voiceMode.isActive && !voiceMode.isProcessing) {
-            setVoiceStatus('Слушаю… (отправлю через 3 сек после паузы)');
             setTimeout(() => startVoiceListening(), 250);
         }
     }
@@ -2141,7 +2185,10 @@ function escapeHtml(str) {
             voiceMode.generationId++;
             voiceMode.isProcessing = false;
         }
-        setVoiceStatus('Слушаю… (отправлю через 3 сек после паузы)');
+        stopVadForInterrupt();
+        voiceMode.pendingSpeech = '';
+        voiceMode.interimSpeech = '';
+
         if (voiceMode.isActive) {
             setTimeout(() => startVoiceListening(), 150);
         }
@@ -2159,13 +2206,9 @@ function escapeHtml(str) {
 
         rec.onstart = () => {
             voiceMode.isListening = true;
-            if (!voiceMode.isSpeaking && !voiceMode.isProcessing) {
-                setVoiceStatus('Слушаю… (отправлю через 3 сек после паузы)');
-            }
         };
 
         rec.onresult = (event) => {
-            // Игнорируем эхо, пока ИИ думает или говорит
             if (voiceMode.isSpeaking || voiceMode.isProcessing || voiceMode.ttsWorkerRunning) return;
 
             let finalText = '';
@@ -2183,7 +2226,6 @@ function escapeHtml(str) {
                 if (combined) {
                     messageInput.value = combined;
                     updateControls();
-                    setVoiceStatus('Слушаю… Отправлю через 3 сек тишины');
                 }
                 scheduleVoiceSilenceSubmit();
             }
@@ -2199,7 +2241,7 @@ function escapeHtml(str) {
 
         rec.onend = () => {
             voiceMode.isListening = false;
-            if (voiceMode.isActive && !voiceMode.isProcessing && !voiceMode.isSpeaking) {
+            if (voiceMode.isActive && !voiceMode.isProcessing && !voiceMode.isSpeaking && !voiceMode.ttsWorkerRunning) {
                 clearTimeout(voiceMode.restartTimer);
                 voiceMode.restartTimer = setTimeout(() => startVoiceListening(), 250);
             }
@@ -2234,7 +2276,6 @@ function escapeHtml(str) {
     }
 
     function stopVoiceListening() {
-        // НЕ сбрасываем silenceTimer, если он уже тикает для автоотправки
         if (voiceMode.recognition) {
             try { voiceMode.recognition.abort(); } catch (e) {}
         }
@@ -2250,7 +2291,6 @@ function escapeHtml(str) {
             if (!text) return;
             if (voiceMode.isProcessing || voiceMode.isSpeaking) return;
 
-            setVoiceStatus('Отправляю запрос…');
             stopVoiceListening();
             messageInput.value = '';
             updateControls();
@@ -2281,7 +2321,7 @@ function escapeHtml(str) {
         voiceMode.pendingSpeech = '';
         voiceMode.interimSpeech = '';
         clearTimeout(voiceMode.silenceTimer);
-        setVoiceStatus('Слушаю… (отправлю через 3 сек после паузы)');
+        stopVadForInterrupt();
         initSpeechRecognition();
         startVoiceListening();
         updateControls();
@@ -2295,7 +2335,7 @@ function escapeHtml(str) {
         clearTimeout(voiceMode.restartTimer);
         stopVoiceListening();
         interruptVoiceAssistant();
-        setVoiceStatus('', false);
+        stopVadForInterrupt();
         voiceMode.pendingSpeech = '';
         voiceMode.interimSpeech = '';
         updateControls();
@@ -2303,18 +2343,13 @@ function escapeHtml(str) {
 
     micBtn.addEventListener('click', async () => {
         unlockMobileAudio();
+        // Если ИИ говорит/думает — перебиваем
         if (voiceMode.isSpeaking || voiceMode.isProcessing || voiceMode.ttsWorkerRunning) {
             interruptVoiceAssistant();
             return;
         }
         if (voiceMode.isActive) stopVoiceMode();
         else await startVoiceMode();
-    });
-
-    voiceStatusBar.addEventListener('click', () => {
-        if (voiceMode.isSpeaking || voiceMode.isProcessing || voiceMode.ttsWorkerRunning) {
-            interruptVoiceAssistant();
-        }
     });
 
     messageInput.addEventListener('keydown', (e) => {
@@ -2347,7 +2382,6 @@ function escapeHtml(str) {
         voiceMode.generationController = new AbortController();
 
         voiceMode.isProcessing = true;
-        setVoiceStatus('Думаю…');
 
         streamAIResponse(text, bubble, messageDiv, (accumulated) => {
             if (!voiceMode.isActive || thisGeneration !== voiceMode.generationId) return;
@@ -2368,14 +2402,12 @@ function escapeHtml(str) {
             voiceMode.generationController = null;
 
             if (!voiceMode.ttsWorkerRunning && !voiceMode.ttsQueue.length) {
-                setVoiceStatus('Слушаю… (отправлю через 3 сек после паузы)');
                 if (voiceMode.isActive) startVoiceListening();
             }
         }).catch(err => {
             if (thisGeneration !== voiceMode.generationId || err?.name === 'AbortError') return;
             voiceMode.isProcessing = false;
             voiceMode.generationController = null;
-            setVoiceStatus('Слушаю… (отправлю через 3 сек после паузы)');
             if (voiceMode.isActive) startVoiceListening();
             console.error(err);
         });
