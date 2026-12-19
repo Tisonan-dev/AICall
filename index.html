@@ -1332,30 +1332,30 @@ function escapeHtml(str) {
         chatContainer.appendChild(welcomeDiv);
     }
 
-    function attachContinueButton(messageDiv, promptText, partialRaw, modelHint) {
-        const old = messageDiv.querySelector('.continue-btn-wrap');
-        if (old) old.remove();
-        const wrap = document.createElement('div');
-        wrap.className = 'continue-btn-wrap';
-        const btn = document.createElement('button');
-        btn.className = 'continue-btn';
-        btn.innerHTML = 'Продолжить';
-        btn.addEventListener('click', async () => {
-            btn.disabled = true;
-            btn.innerHTML = '⏳...';
-            try {
-                await continueGeneration(messageDiv, promptText, partialRaw, modelHint);
-            } catch (e) {
-                console.error(e);
-                showToast('Не удалось продолжить: ' + e.message);
-                btn.disabled = false;
-                btn.innerHTML = 'Продолжить';
-            }
-        });
-        wrap.appendChild(btn);
-        messageDiv.appendChild(wrap);
-        scrollToBottom();
-    }
+  //  function attachContinueButton(messageDiv, promptText, partialRaw, modelHint) {
+  //      const old = messageDiv.querySelector('.continue-btn-wrap');
+  //      if (old) old.remove();
+   //     const wrap = document.createElement('div');
+   //     wrap.className = 'continue-btn-wrap';
+   //     const btn = document.createElement('button');
+   //     btn.className = 'continue-btn';
+        //btn.innerHTML = 'Продолжить';
+   //     btn.addEventListener('click', async () => {
+   //         btn.disabled = true;
+   //         btn.innerHTML = '⏳...';
+   //         try {
+   //             await continueGeneration(messageDiv, promptText, partialRaw, modelHint);
+   //         } catch (e) {
+   //             console.error(e);
+   //             showToast('Не удалось продолжить: ' + e.message);
+   //             btn.disabled = false;
+    //            btn.innerHTML = 'Продолжить';
+    //        }
+     //   });
+    //    wrap.appendChild(btn);
+    //    messageDiv.appendChild(wrap);
+   //     scrollToBottom();
+   // }
 
     async function continueGeneration(messageDiv, promptText, partialRaw, modelHint) {
         const bubble = messageDiv.querySelector('.bubble');
